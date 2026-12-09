@@ -4,9 +4,9 @@
 //! when closed, so the web view's memory is only used while it's on screen.
 
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 
-use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Wry};
 
@@ -25,7 +25,7 @@ pub fn open_window() {
         crate::ipc::focus_window();
         return;
     }
-    let exe = match std::env::current_exe() {
+    let exe = match crate::util::current_exe() {
         Ok(p) => p,
         Err(e) => {
             tracing::error!("can't find this program to open its window: {e}");
@@ -58,32 +58,111 @@ pub fn close_window() {
     }
 }
 
-/// Tray icon with a small menu (Linux trays open the menu on click).
+/// How many phone notifications the tray's "Recent notifications" lists.
+const RECENT_MAX: usize = 6;
+
+static RECENT_MENU: OnceLock<Submenu<Wry>> = OnceLock::new();
+static RECENT: Mutex<Vec<String>> = Mutex::new(Vec::new());
+static APP: OnceLock<AppHandle> = OnceLock::new();
+
+/// Tray icon with the app's menu. On Linux the tray shows the menu on
+/// click (AppIndicator has no separate click for the icon itself).
 pub fn create_tray(app: &AppHandle) -> tauri::Result<()> {
+    let _ = APP.set(app.clone());
     let status = MenuItem::with_id(app, "status", "Phone: not connected", false, None::<&str>)?;
     let open = MenuItem::with_id(app, "open", "Open Olink", true, None::<&str>)?;
-    let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&status, &PredefinedMenuItem::separator(app)?, &open, &quit])?;
+    let send_files = MenuItem::with_id(app, "send_files", "Send files…", true, None::<&str>)?;
+    let send_folder = MenuItem::with_id(app, "send_folder", "Send folder…", true, None::<&str>)?;
+    let received = MenuItem::with_id(app, "received", "Open received files", true, None::<&str>)?;
+    let empty = MenuItem::with_id(app, "notif_none", "No notifications yet", false, None::<&str>)?;
+    let recent = Submenu::with_id_and_items(app, "recent", "Recent notifications", true, &[&empty])?;
+    let quit = MenuItem::with_id(app, "quit", "Quit Olink", true, None::<&str>)?;
+    let sep = || PredefinedMenuItem::separator(app);
+    let menu = Menu::with_items(
+        app,
+        &[&status, &sep()?, &open, &sep()?, &send_files, &send_folder, &received, &sep()?, &recent, &sep()?, &quit],
+    )?;
     let _ = STATUS_ITEM.set(status);
-    TrayIconBuilder::with_id("main")
-        .icon(tauri::image::Image::from_bytes(include_bytes!("../icons/128x128.png"))?)
+    let _ = RECENT_MENU.set(recent);
+    TrayIconBuilder::with_id("olink")
+        .icon(tauri::image::Image::from_bytes(include_bytes!("../icons/tray.png"))?)
         .tooltip("Olink")
         .menu(&menu)
+        .show_menu_on_left_click(true)
         .on_menu_event(|app, event| match event.id().as_ref() {
             "open" => open_window(),
+            "send_files" => send_from_tray(app.clone(), false),
+            "send_folder" => send_from_tray(app.clone(), true),
+            "received" => {
+                if let Err(e) = crate::commands::open_received_folder() {
+                    crate::util::desktop_notify("Olink", &e);
+                }
+            }
+            id if id.starts_with("notif_") => open_window(),
             "quit" => app.exit(0),
             _ => {}
-        })
-        .on_tray_icon_event(|_, event| {
-            // Where the tray reports clicks (not AppIndicator), a click opens the window.
-            if let tauri::tray::TrayIconEvent::Click { button: tauri::tray::MouseButton::Left, button_state: tauri::tray::MouseButtonState::Up, .. } = event {
-                open_window();
-            }
         })
         .build(app)?;
     Ok(())
 }
 
+/// "Send files…" / "Send folder…" from the tray: the picker, then the phone.
+fn send_from_tray(app: AppHandle, folders: bool) {
+    if !crate::events::connected() {
+        crate::util::desktop_notify("Olink", "Connect your phone first.");
+        return;
+    }
+    tauri::async_runtime::spawn(async move {
+        let paths = match crate::commands::pick_paths(&app, folders).await {
+            Ok(p) => p,
+            Err(e) => {
+                tracing::warn!("tray picker: {e}");
+                return;
+            }
+        };
+        if paths.is_empty() || !crate::commands::confirm_if_big(&app, &paths).await {
+            return;
+        }
+        let n = paths.len();
+        match tauri::async_runtime::spawn_blocking(move || crate::scp::pcsend::send_paths(&paths)).await {
+            Ok(Ok(_)) => crate::util::desktop_notify(
+                "Olink",
+                &format!("Sending {n} item{} to your phone…", if n == 1 { "" } else { "s" }),
+            ),
+            Ok(Err(e)) => crate::util::desktop_notify("Olink", &e.to_string()),
+            Err(e) => tracing::warn!("tray send: {e}"),
+        }
+    });
+}
+
+/// Add a phone notification to the tray's "Recent notifications" (newest first).
+pub fn note_notification(app_name: &str, title: &str) {
+    let mut line = if title.is_empty() { app_name.to_string() } else { format!("{app_name}: {title}") };
+    // One short line: menus don't wrap, and phone text can be long.
+    line = line.chars().filter(|c| !c.is_control()).collect();
+    if line.chars().count() > 60 {
+        line = line.chars().take(59).collect::<String>() + "…";
+    }
+    let lines = {
+        let mut recent = RECENT.lock().unwrap_or_else(|p| p.into_inner());
+        recent.insert(0, line);
+        recent.truncate(RECENT_MAX);
+        recent.clone()
+    };
+    let Some(app) = APP.get() else { return };
+    let app2 = app.clone();
+    // Menus belong to GTK's main thread.
+    let _ = app.run_on_main_thread(move || {
+        let Some(menu) = RECENT_MENU.get() else { return };
+        while let Ok(Some(_)) = menu.remove_at(0) {}
+        for (i, text) in lines.iter().enumerate() {
+            // Labels are plain text; "_" and "&" would be read as mnemonics.
+            if let Ok(item) = MenuItem::with_id(&app2, format!("notif_{i}"), text.replace('_', "__").replace('&', "&&"), true, None::<&str>) {
+                let _ = menu.append(&item);
+            }
+        }
+    });
+}
 /// Keep the tray's status line current.
 pub fn set_status(text: &str) {
     if let Some(item) = STATUS_ITEM.get() {

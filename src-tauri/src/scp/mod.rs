@@ -13,6 +13,7 @@ pub mod uibc;
 pub mod odmf;
 pub mod pcsend;
 pub mod phoneapps;
+pub mod phonefiles;
 pub mod pcclip;
 pub mod server;
 pub mod ukey2;

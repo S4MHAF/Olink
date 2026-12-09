@@ -405,7 +405,9 @@ impl DirWatch {
         if unsafe { libc::inotify_add_watch(fd.as_raw_fd(), path.as_ptr(), mask) } < 0 {
             return Err(std::io::Error::last_os_error());
         }
-        Ok(Self { fd: tokio::io::unix::AsyncFd::new(fd)? })
+        // SAFETY: `fd` is an `OwnedFd` moved into the `AsyncFd`: it stays open
+        // and is the same descriptor until the `AsyncFd` is dropped.
+        Ok(Self { fd: unsafe { tokio::io::unix::AsyncFd::register(fd)? } })
     }
 
     /// Wait for the next change (the folder is rescanned, so details don't matter).
@@ -814,7 +816,7 @@ where
         let message_id = uuid::Uuid::new_v4().to_string();
         let mut offer = json!({
             "taskId": task_id,
-            "senderId": "4C494E555801i1Tx",
+            "senderId": format!("{}i1Tx", crate::settings::pc_id()),
             "senderName": crate::settings::pc_name(),
             "fileName": first,
             "mimeType": "application/octet-stream",

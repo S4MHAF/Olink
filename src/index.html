@@ -101,6 +101,32 @@
         <ul id="transfers" class="transfers"></ul>
       </section>
 
+      <section class="panel" id="phone-files-panel" hidden>
+        <div class="panel__head">
+          <div>
+            <h2 class="panel__title">Phone storage</h2>
+            <p class="panel__hint">
+              Double-click to open. Drag files out to Files, a browser, a cloud folder or anywhere else.
+              It's also in your Home folder as <b>Phone</b>.
+            </p>
+          </div>
+          <div class="panel__actions">
+            <button id="pf-up" class="btn" type="button">Up</button>
+            <button id="pf-refresh" class="btn" type="button">Refresh</button>
+            <button id="pf-open-folder" class="btn btn--primary" type="button">Open in Files</button>
+          </div>
+        </div>
+        <nav id="pf-crumbs" class="pf__crumbs" aria-label="Folder"></nav>
+        <div class="pf__cols" role="toolbar" aria-label="Sort by">
+          <span class="pf__cols-icon"></span>
+          <button class="pf__col pf__col--name" data-sort="name" type="button">Name</button>
+          <button class="pf__col pf__col--size" data-sort="size" type="button">Size</button>
+          <button class="pf__col pf__col--date" data-sort="modified" type="button">Modified</button>
+        </div>
+        <ul id="pf-list" class="pf__list" aria-live="polite"></ul>
+        <p id="pf-status" class="panel__hint pf__status" hidden></p>
+      </section>
+
       <section class="panel" id="notif-panel" hidden>
         <h2 class="panel__title">Recent notifications</h2>
         <ul id="notifs" class="notifs"></ul>
@@ -119,9 +145,9 @@
 
         <fieldset class="field">
           <legend class="field__label">Look</legend>
-          <label class="choice"><input type="radio" name="theme" value="system" /> <span><b>Match my desktop</b> · Midnight when it's dark, Classic when it's light</span></label>
-          <label class="choice"><input type="radio" name="theme" value="midnight" /> <span><b>Midnight</b> · black and green</span></label>
-          <label class="choice"><input type="radio" name="theme" value="classic" /> <span><b>Classic</b> · light and colourful</span></label>
+          <label class="choice"><input type="radio" name="theme" value="system" /> <span><b>Match my desktop</b> · dark glass at night, light glass by day</span></label>
+          <label class="choice"><input type="radio" name="theme" value="midnight" /> <span><b>Dark glass</b> · warm charcoal, frosted</span></label>
+          <label class="choice"><input type="radio" name="theme" value="classic" /> <span><b>Light glass</b> · soft ivory, frosted</span></label>
         </fieldset>
 
         <fieldset class="field">

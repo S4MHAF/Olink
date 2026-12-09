@@ -26,49 +26,57 @@ pub async fn set_settings(settings: Value) -> Result<(), String> {
 /// can't send arbitrary files off the PC.
 #[tauri::command]
 pub async fn pick_files_to_send(window: tauri::WebviewWindow, folders: Option<bool>) -> Result<usize, String> {
-    let folders = folders.unwrap_or(false);
-    let (tx, rx) = tokio::sync::oneshot::channel::<Vec<std::path::PathBuf>>();
-    let w = window.clone();
-    window
-        .run_on_main_thread(move || {
-            use gtk::prelude::*;
-            use std::cell::RefCell;
-            use std::rc::Rc;
-            let parent = w.gtk_window().ok();
-            let dlg = gtk::FileChooserNative::new(
-                Some(if folders { "Send folders to phone" } else { "Send to phone" }),
-                parent.as_ref(),
-                if folders { gtk::FileChooserAction::SelectFolder } else { gtk::FileChooserAction::Open },
-                Some("_Send"),
-                Some("_Cancel"),
-            );
-            dlg.set_select_multiple(true);
-            dlg.set_modal(true);
-            // GTK doesn't keep native dialogs alive: hold it until it answers.
-            let keep = Rc::new(RefCell::new(Some(dlg.clone())));
-            let tx = RefCell::new(Some(tx));
-            dlg.connect_response(move |d, resp| {
-                let files = if resp == gtk::ResponseType::Accept { d.filenames() } else { vec![] };
-                if let Some(tx) = tx.borrow_mut().take() {
-                    let _ = tx.send(files);
-                }
-                keep.borrow_mut().take();
-            });
-            dlg.show();
-        })
-        .map_err(|e| e.to_string())?;
-    let paths = rx.await.map_err(|_| "The file picker closed.".to_string())?;
-    if paths.is_empty() || !confirm_if_big(&window, &paths).await {
+    use tauri::Manager;
+    let app = window.app_handle().clone();
+    let paths = pick_paths(&app, folders.unwrap_or(false)).await?;
+    if paths.is_empty() || !confirm_if_big(&app, &paths).await {
         return Ok(0); // cancelled
     }
     send_paths(&paths).await?;
     Ok(paths.len())
 }
 
+/// The desktop's own file (or folder) picker, on GTK's main thread. Its
+/// parent is the app window when this process has one (the tray's process
+/// doesn't, so there the picker stands alone).
+pub(crate) async fn pick_paths(app: &tauri::AppHandle, folders: bool) -> Result<Vec<std::path::PathBuf>, String> {
+    let (tx, rx) = tokio::sync::oneshot::channel::<Vec<std::path::PathBuf>>();
+    let a = app.clone();
+    app.run_on_main_thread(move || {
+        use gtk::prelude::*;
+        use std::cell::RefCell;
+        use std::rc::Rc;
+        use tauri::Manager;
+        let parent = a.get_webview_window("main").and_then(|w| w.gtk_window().ok());
+        let dlg = gtk::FileChooserNative::new(
+            Some(if folders { "Send folders to phone" } else { "Send to phone" }),
+            parent.as_ref(),
+            if folders { gtk::FileChooserAction::SelectFolder } else { gtk::FileChooserAction::Open },
+            Some("_Send"),
+            Some("_Cancel"),
+        );
+        dlg.set_select_multiple(true);
+        dlg.set_modal(true);
+        // GTK doesn't keep native dialogs alive: hold it until it answers.
+        let keep = Rc::new(RefCell::new(Some(dlg.clone())));
+        let tx = RefCell::new(Some(tx));
+        dlg.connect_response(move |d, resp| {
+            let files = if resp == gtk::ResponseType::Accept { d.filenames() } else { vec![] };
+            if let Some(tx) = tx.borrow_mut().take() {
+                let _ = tx.send(files);
+            }
+            keep.borrow_mut().take();
+        });
+        dlg.show();
+    })
+    .map_err(|e| e.to_string())?;
+    rx.await.map_err(|_| "The file picker closed.".to_string())
+}
+
 /// Ask before sending a lot (1 GB or 1000 files and up), with a native
 /// dialog the page can't skip: dropping a big folder by accident (a project
 /// with its build cache, say) shouldn't quietly start a 24 GB transfer.
-async fn confirm_if_big(window: &tauri::WebviewWindow, paths: &[std::path::PathBuf]) -> bool {
+pub(crate) async fn confirm_if_big(app: &tauri::AppHandle, paths: &[std::path::PathBuf]) -> bool {
     const BIG_BYTES: u64 = 1 << 30;
     const BIG_FILES: u64 = 1000;
     let list = paths.to_vec();
@@ -84,10 +92,11 @@ async fn confirm_if_big(window: &tauri::WebviewWindow, paths: &[std::path::PathB
         }
     }
     let (tx, rx) = tokio::sync::oneshot::channel::<bool>();
-    let w = window.clone();
-    let shown = window.run_on_main_thread(move || {
+    let a = app.clone();
+    let shown = app.run_on_main_thread(move || {
         use gtk::prelude::*;
-        let parent = w.gtk_window().ok();
+        use tauri::Manager;
+        let parent = a.get_webview_window("main").and_then(|w| w.gtk_window().ok());
         let dlg = gtk::MessageDialog::new(
             parent.as_ref(),
             gtk::DialogFlags::MODAL | gtk::DialogFlags::DESTROY_WITH_PARENT,
@@ -196,10 +205,14 @@ async fn send_paths(paths: &[std::path::PathBuf]) -> Result<(), String> {
 
 /// Files dropped on the app window (from the window event, not the page).
 pub fn send_dropped(app: tauri::AppHandle, paths: Vec<std::path::PathBuf>) {
+    // Phone files dragged out of our own panel and dropped back here: ignore.
+    let mp = crate::phonemount::default_mountpoint();
+    let paths: Vec<std::path::PathBuf> = paths.into_iter().filter(|p| !p.starts_with(&mp)).collect();
+    if paths.is_empty() {
+        return;
+    }
     tauri::async_runtime::spawn(async move {
-        use tauri::Manager;
-        let Some(window) = app.get_webview_window("main") else { return };
-        if !confirm_if_big(&window, &paths).await {
+        if !confirm_if_big(&app, &paths).await {
             return;
         }
         if let Err(msg) = send_paths(&paths).await {
@@ -265,4 +278,99 @@ mod tests {
         assert_eq!(group(1_000_000), "1,000,000");
         assert_eq!(group(999), "999");
     }
+}
+
+// ---- Phone storage (the "Phone files" panel) ---------------------------------
+
+/// One entry of a phone folder, as the page shows it.
+#[derive(serde::Serialize)]
+pub struct PhoneEntry {
+    name: String,
+    path: String,
+    dir: bool,
+    size: u64,
+    /// Milliseconds since 1970.
+    modified: u64,
+    /// file:// URI of the entry under ~/Phone (empty while that isn't
+    /// mounted): what a drag out of the page carries.
+    uri: String,
+}
+
+/// List a folder on the phone (default: its main storage).
+#[tauri::command]
+pub async fn phone_list(path: Option<String>) -> Result<Vec<PhoneEntry>, String> {
+    let path = path.unwrap_or_else(|| crate::phonemount::PHONE_ROOT.to_string());
+    if !crate::scp::phonefiles::valid_phone_path(&path) {
+        return Err("Not a folder on the phone".into());
+    }
+    let body = json!({"filePath": path, "pageNo": 1, "pageSize": 25000, "sortOrder": 0, "needThumbnail": false});
+    let v = call("phone_files", json!({"api": "file.path.list", "body": body})).await?;
+    let mut out: Vec<PhoneEntry> = v["result"]["data"]["result"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|e| {
+            let p = e["filePath"].as_str()?.to_string();
+            let name = p.rsplit('/').next()?.to_string();
+            if name.is_empty() || name == "." || name == ".." || !crate::scp::phonefiles::valid_phone_path(&p) {
+                return None;
+            }
+            let dir = e["fileType"] == "files";
+            let uri = mounted_path(&p).ok().and_then(|lp| gtk::glib::filename_to_uri(&lp, None).ok()).map(|u| u.to_string()).unwrap_or_default();
+            Some(PhoneEntry { name, path: p, dir, size: if dir { 0 } else { e["fileSize"].as_u64().unwrap_or(0) }, modified: e["dataModified"].as_u64().unwrap_or(0), uri })
+        })
+        .collect();
+    out.sort_by(|a, b| b.dir.cmp(&a.dir).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())));
+    Ok(out)
+}
+
+/// The phone path as a path under the ~/Phone mount (which must be up).
+fn mounted_path(phone_path: &str) -> Result<std::path::PathBuf, String> {
+    if !crate::scp::phonefiles::valid_phone_path(phone_path) && phone_path != crate::phonemount::PHONE_ROOT {
+        return Err("Not a file on the phone".into());
+    }
+    let rel = phone_path.strip_prefix(crate::phonemount::PHONE_ROOT).ok_or("Only the phone's main storage can be opened")?;
+    if !(rel.is_empty() || rel.starts_with('/')) {
+        return Err("Only the phone's main storage can be opened".into());
+    }
+    let mp = crate::phonemount::default_mountpoint();
+    if !crate::phonemount::is_mounted(&mp) {
+        return Err("The phone's storage isn't mounted yet (reconnect the phone)".into());
+    }
+    Ok(mp.join(rel.trim_start_matches('/')))
+}
+
+/// Open a phone file (in its default app) or folder (in the file manager).
+#[tauri::command]
+pub fn phone_open(path: String) -> Result<(), String> {
+    let p = mounted_path(&path)?;
+    std::process::Command::new("xdg-open")
+        .arg(&p)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("Couldn't open it: {e}"))
+}
+
+/// A drag of these phone files out of the page has started (the web view
+/// carries their ~/Phone URIs): fetch them now, while the user is still
+/// dragging, so the app they're dropped on can read them right away.
+#[tauri::command]
+pub fn phone_prefetch(paths: Vec<String>) -> Result<(), String> {
+    if paths.len() > 500 {
+        return Err("Too many files".into());
+    }
+    let local: Vec<std::path::PathBuf> = paths.iter().map(|p| mounted_path(p)).collect::<Result<_, _>>()?;
+    for p in local {
+        std::thread::spawn(move || {
+            if p.is_file() {
+                if let Ok(mut f) = std::fs::File::open(&p) {
+                    let _ = std::io::copy(&mut f, &mut std::io::sink());
+                }
+            }
+        });
+    }
+    Ok(())
 }

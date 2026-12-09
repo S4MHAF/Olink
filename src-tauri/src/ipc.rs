@@ -97,9 +97,14 @@ async fn serve_cli(
 
 /// The command-line side of `serve_cli`. None if Olink isn't running.
 pub fn cli_request(cmd: &str, args: Value) -> Option<Result<Value, String>> {
+    cli_request_timeout(cmd, args, std::time::Duration::from_secs(5))
+}
+
+/// `cli_request` for answers that take longer (the phone's own replies).
+pub fn cli_request_timeout(cmd: &str, args: Value, timeout: std::time::Duration) -> Option<Result<Value, String>> {
     use std::io::{BufRead, Write};
     let mut s = std::os::unix::net::UnixStream::connect(socket_path().ok()?).ok()?;
-    s.set_read_timeout(Some(std::time::Duration::from_secs(5))).ok()?;
+    s.set_read_timeout(Some(timeout)).ok()?;
     writeln!(s, "cli\n{}", json!({ "cmd": cmd, "args": args })).ok()?;
     let mut line = String::new();
     std::io::BufReader::new(s).read_line(&mut line).ok()?;
@@ -186,6 +191,42 @@ async fn handle(cmd: &str, args: &Value) -> Result<Value, String> {
             let paths: Vec<PathBuf> = serde_json::from_value(args["paths"].clone()).map_err(|e| e.to_string())?;
             crate::scp::pcsend::send_paths(&paths).map_err(s)?;
             Ok(json!(paths.len()))
+        }
+        "phone_files" => {
+            let api = args["api"].as_str().unwrap_or_default();
+            let body = args.get("body").cloned().unwrap_or(Value::Null);
+            crate::scp::phonefiles::request(api, body, std::time::Duration::from_secs(30)).await.map_err(s)
+        }
+        "phone_files_op" => {
+            use crate::scp::phonefiles::{operate, Op};
+            let strs = |k: &str| -> Vec<String> { args[k].as_array().into_iter().flatten().filter_map(|v| v.as_str().map(str::to_string)).collect() };
+            let one = |k: &str| args[k].as_str().unwrap_or_default().to_string();
+            let op = match args["op"].as_str().unwrap_or_default() {
+                "rename" => Op::Rename { path: one("path"), new_name: one("name") },
+                "mkdir" => Op::Mkdir { parent: one("path"), name: one("name") },
+                "copy" => Op::Copy { paths: strs("paths"), dest: one("dest") },
+                "move" => Op::Move { paths: strs("paths"), dest: one("dest") },
+                "delete" => Op::Delete { paths: strs("paths") },
+                other => return Err(format!("unknown phone-file operation {other:?}")),
+            };
+            operate(op).await.map_err(s)
+        }
+        "phone_files_get" => {
+            let paths: Vec<String> = serde_json::from_value(args["paths"].clone()).map_err(|e| e.to_string())?;
+            // `olink mount` fetches into its own cache; nothing else may pick a folder.
+            let dir = match args["dir"].as_str() {
+                None => None,
+                Some(d) => {
+                    let d = PathBuf::from(d);
+                    let cache = crate::phonemount::cache_dir();
+                    if !d.starts_with(&cache) || d.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
+                        return Err("download folder must be inside Olink's cache".into());
+                    }
+                    Some(d)
+                }
+            };
+            let saved = crate::scp::phonefiles::fetch(&paths, dir).await.map_err(s)?;
+            Ok(json!(saved))
         }
         "cancel_transfer" => {
             crate::scp::pcsend::cancel(args["id"].as_str().unwrap_or_default()).map_err(s)?;

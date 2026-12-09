@@ -63,13 +63,30 @@ pub async fn run(args: &[String]) -> anyhow::Result<()> {
         return Ok(());
     }
     let pair_mode = mode == Some("pair");
-    let ip = match args.get(1) {
+    let fixed_ip = args.get(1).cloned();
+    let ip = match &fixed_ip {
         Some(ip) => ip.clone(),
-        None => local_ip()?,
+        // At login the Wi-Fi may not be up yet: wait for it instead of
+        // stopping (the server itself listens on every address).
+        None => {
+            let mut said = false;
+            loop {
+                match local_ip() {
+                    Ok(ip) => break ip,
+                    Err(e) => {
+                        if !said {
+                            println!("no network yet ({e}); waiting for one");
+                            said = true;
+                        }
+                        tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+                    }
+                }
+            }
+        }
     };
     // A fresh identity, so the phone treats us as a NEW PC (first-time pair),
     // not as the Windows install it already trusts.
-    let device_id = "4C494E555801"; // "LINUX" + 01
+    let device_id = crate::settings::pc_id(); // default "LINUX" + 01
     let bt_mac = bt_mac().await.unwrap_or_else(|_| "00:00:00:00:00:00".into());
     let url = qr_url(&ip, device_id, &bt_mac, &crate::settings::pc_name());
 
@@ -94,6 +111,28 @@ pub async fn run(args: &[String]) -> anyhow::Result<()> {
     }
     crate::events::emit(crate::events::Event::Qr { svg: svg.clone(), addr: format!("{ip}:{ONET_PORT}") });
     println!("QR → {url}\n");
+
+    // Moving to another Wi-Fi changes our address, and the QR carries it:
+    // redraw the QR when it changes, so scanning on the new network works.
+    if fixed_ip.is_none() {
+        let (mut last, bt_mac) = (ip.clone(), bt_mac.clone());
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+                let Ok(now) = local_ip() else { continue };
+                if now == last {
+                    continue;
+                }
+                let url = qr_url(&now, device_id, &bt_mac, &crate::settings::pc_name());
+                let Ok(code) = QrCode::new(url.as_bytes()) else { continue };
+                let svg = code.render::<qrcode::render::svg::Color>().min_dimensions(480, 480).quiet_zone(true).build();
+                let _ = save_qr(&svg);
+                println!("address changed {last} → {now}; new QR");
+                crate::events::emit(crate::events::Event::Qr { svg, addr: format!("{now}:{ONET_PORT}") });
+                last = now;
+            }
+        });
+    }
 
     // Phone (logcat, 2026-11-19): after scanning it opens WLAN_TCP to port 10152
     // (the "SCP" channel) and tcp-probes 10150. Listen on the whole neighbourhood.
@@ -126,7 +165,13 @@ pub async fn run(args: &[String]) -> anyhow::Result<()> {
                             // The QR holds no secret, so anyone on the network can get this
                             // far. Nothing is saved, and the phone isn't let in, unless the
                             // user says this is the phone they're pairing.
-                            if !crate::approval::ask_pairing(&p.peer_sync.device_name, &p.peer_sync.model_id, peer.ip()).await {
+                            // A phone the user allowed before (same id, name and model as
+                            // the saved pairing) reconnects without being asked again.
+                            let known = !crate::events::connected() && is_known_phone(&p);
+                            if known {
+                                println!("  ✓ {:?} was allowed before; letting it back in", p.peer_sync.device_name);
+                            }
+                            if !known && !crate::approval::ask_pairing(&p.peer_sync.device_name, &p.peer_sync.model_id, peer.ip()).await {
                                 println!("  ✗ pairing with {:?} ({peer}) not allowed", p.peer_sync.device_name);
                                 crate::scp::server::observe(&mut s, cipher, None, 25, false).await;
                                 return;
@@ -160,7 +205,7 @@ pub async fn run(args: &[String]) -> anyhow::Result<()> {
                     if port == ONET_PORT {
                         // Data channel: we must send the PD OFFER first (scp/epi.rs).
                         use crate::scp::epi;
-                        let offer = epi::build_offer("4C494E555801-4c69-6e75-7800-000000000001", &crate::settings::pc_name());
+                        let offer = epi::build_offer(&format!("{}-4c69-6e75-7800-000000000001", crate::settings::pc_id()), &crate::settings::pc_name());
                         println!("  → EPI {} ", epi::describe(&offer));
                         if let Err(e) = epi::write_msg(&mut s, &offer).await {
                             println!("  ! EPI write: {e}");
@@ -184,6 +229,9 @@ pub async fn run(args: &[String]) -> anyhow::Result<()> {
                         let mut clip_tx = Some(clip_tx);
                         let (fsend_tx, mut fsend_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
                         let mut fsend_tx = Some(fsend_tx);
+                        // Phone-file requests (scp::phonefiles) going out on the win channel.
+                        let (fm_tx, mut fm_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+                        let mut _fm_reg: Option<crate::scp::phonefiles::Registration> = None;
                         // Screen cast (OPLUS_CAST set): ODMF signalling, announce pcAbility so
                         // the phone offers Screencast, start on its phone_start_mirror.
                         // OPLUS_CAST=1 also starts the cast by itself 8 s after connecting;
@@ -366,6 +414,7 @@ pub async fn run(args: &[String]) -> anyhow::Result<()> {
                                                     if status == 0 {
                                                         println!("  ★ connected to OPPO Share's win agent — the PC should now appear in the share sheet");
                                                         win.accepted = true;
+                                                        _fm_reg = Some(crate::scp::phonefiles::register(fm_tx.clone()));
                                                         if let Some(tx) = fsend_tx.take() {
                                                             match crate::scp::pcsend::start(tx, peer.ip()).await {
                                                                 Ok(port) => { win.server_port = Some(port); println!("     drop files into {} to send them", crate::scp::pcsend::send_dir().display()); }
@@ -448,6 +497,20 @@ pub async fn run(args: &[String]) -> anyhow::Result<()> {
                                         println!("  ! file queued but win channel/server not ready");
                                     }
                                 }
+                                Some(msg) = fm_rx.recv() => {
+                                    if let (Some(sid), Some(c)) = (win.session, cipher.as_ref()) {
+                                        let st = svc.entry(sid).or_insert_with(|| crate::scp::icdf::SessionState::new(c.fresh()));
+                                        // Plain UTF-8 JSON, like serverstart.
+                                        match st.wrap(sid, msg.as_bytes()) {
+                                            Ok(frame) => {
+                                                if let Err(e) = epi::write_msg(&mut s, &frame).await { println!("  ! phone-file request: {e}"); }
+                                                else if crate::util::debug() { println!("  → win-channel phone-file request: {}", crate::util::clean(&msg)); }
+                                                else { println!("  → win-channel phone-file request ({} bytes)", msg.len()); }
+                                            }
+                                            Err(e) => println!("  ! phone-file request wrap: {e:#}"),
+                                        }
+                                    }
+                                }
                                 Some(ev) = cast_rx.recv() => {
                                     if let Some(c) = cipher.as_mut() {
                                         let ip = local_ip().unwrap_or_default();
@@ -492,7 +555,7 @@ pub async fn run(args: &[String]) -> anyhow::Result<()> {
                                     out.pending = Some(text);
                                     out.deadline = Some(tokio::time::Instant::now() + std::time::Duration::from_millis(1500));
                                     if let Some(c) = cipher.as_mut() {
-                                        let relay = crate::scp::pcclip::clipboard_init_relay("4C494E555801");
+                                        let relay = crate::scp::pcclip::clipboard_init_relay(crate::settings::pc_id());
                                         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
                                         let payload = crate::scp::dbr::topic_data("Oplus_HeySynergy_PadConnect_CastMaterial", &relay, now);
                                         if let Err(e) = send_dbr(&mut s, c, &mut dbr_msg_id, phone_id, 82, payload).await {
@@ -555,6 +618,13 @@ pub async fn run(args: &[String]) -> anyhow::Result<()> {
 
 /// TCP keepalive on the phone's data channel: probes after 60 s of silence,
 /// every 15 s, 5 misses = gone (about 2 minutes to notice a phone that left).
+///
+/// Keepalive only runs while nothing is waiting to be acknowledged. Once we
+/// have sent the phone something (a clipboard, a file request) and it has
+/// left the Wi-Fi, the kernel retransmits instead, for 15+ minutes by
+/// default, while the phone still shows "connected" and every request just
+/// hangs. TCP_USER_TIMEOUT drops the link after 45 s of unacknowledged data,
+/// so the phone can open a fresh one.
 fn enable_keepalive(s: &tokio::net::TcpStream) {
     use std::os::fd::AsRawFd;
     let fd = s.as_raw_fd();
@@ -566,6 +636,7 @@ fn enable_keepalive(s: &tokio::net::TcpStream) {
     set(libc::IPPROTO_TCP, libc::TCP_KEEPIDLE, 60);
     set(libc::IPPROTO_TCP, libc::TCP_KEEPINTVL, 15);
     set(libc::IPPROTO_TCP, libc::TCP_KEEPCNT, 5);
+    set(libc::IPPROTO_TCP, libc::TCP_USER_TIMEOUT, 45_000);
 }
 
 /// Bounds how many connections (paired or not) we serve at once, so a flood
@@ -679,7 +750,10 @@ async fn handle_service_frame(
                     let api = serde_json::from_str::<serde_json::Value>(&text).ok().and_then(|v| v["api"].as_str().map(str::to_string));
                     println!("  ★ OSHARE msg ({} bytes) {}", f.len(), api.unwrap_or_default());
                 }
-                crate::scp::oshare::on_win_message(&text, peer);
+                let answered = serde_json::from_str::<serde_json::Value>(&text).is_ok_and(|v| crate::scp::phonefiles::on_message(&v));
+                if !answered {
+                    crate::scp::oshare::on_win_message(&text, peer);
+                }
             }
             Some(ev) => {
                 if crate::util::debug() {
@@ -984,9 +1058,9 @@ async fn handle_databus(
     let status = inner.as_ref().and_then(icdf_status);
     let ready = status.as_deref() == Some("Ready");
     if status.as_deref() == Some("Init") {
-        let me6: [u8; 6] = hex::decode("4C494E555801")?.try_into().unwrap();
+        let me6: [u8; 6] = hex::decode(crate::settings::pc_id())?.try_into().unwrap();
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_millis() as u64;
-        let relay = dbr::clipboard_ready_relay("4C494E555801");
+        let relay = dbr::clipboard_ready_relay(crate::settings::pc_id());
         let reply = dbr::RouterMsg {
             sender: me6,
             seq: now,
@@ -1003,7 +1077,7 @@ async fn handle_databus(
         println!("  ★ clipboard Init seen → published Ready relay on CastMaterial: {relay}");
     }
     if m.msg_type == dbr::MSG_HELLO {
-        let me: [u8; 6] = hex::decode("4C494E555801")?.try_into().unwrap();
+        let me: [u8; 6] = hex::decode(crate::settings::pc_id())?.try_into().unwrap();
         let reply = dbr::RouterMsg {
             sender: me,
             seq: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_millis() as u64,
@@ -1014,7 +1088,7 @@ async fn handle_databus(
             short: m.short,
             route: vec![m.source],
             extra: vec![],
-            payload: dbr::hello_payload("4C494E555801", &crate::settings::pc_name()),
+            payload: dbr::hello_payload(crate::settings::pc_id(), &crate::settings::pc_name()),
         };
         *next_id = next_id.wrapping_add(1).max(1);
         let mut frame = dbr::databus_header(*next_id).to_vec();
@@ -1028,7 +1102,7 @@ async fn handle_databus(
             let sync = dbr::RouterMsg {
                 msg_type: ty,
                 seq: now + ty as u64,
-                payload: dbr::topic_sync_payload("4C494E555801", now),
+                payload: dbr::topic_sync_payload(crate::settings::pc_id(), now),
                 ..reply.clone()
             };
             *next_id = next_id.wrapping_add(1).max(1);
@@ -1077,7 +1151,7 @@ async fn send_dbr(
     payload: Vec<u8>,
 ) -> anyhow::Result<()> {
     use crate::scp::{dbr, epi};
-    let me: [u8; 6] = hex::decode("4C494E555801")?.try_into().unwrap();
+    let me: [u8; 6] = hex::decode(crate::settings::pc_id())?.try_into().unwrap();
     let msg = dbr::RouterMsg {
         sender: me,
         seq: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_millis() as u64,
@@ -1178,7 +1252,8 @@ fn sdp_announce(query: &str, ip: &str) -> String {
     };
     format!(
         "ANNOUNCE * HTTP/1.1\r\nMAN: \"sdp/1\"\r\nNS: scp.device\r\nDSP: 10151\r\nCSP: 10152\r\nDMS: 0\r\n\
-         PDID: 4C494E555801\r\nAD: {}\r\nDT: 6\r\nDN: {}\r\nVIRTUAL_IP: {ip}\r\nNSDATA: \r\n\r\n",
+         PDID: {}\r\nAD: {}\r\nDT: 6\r\nDN: {}\r\nVIRTUAL_IP: {ip}\r\nNSDATA: \r\n\r\n",
+        crate::settings::pc_id(),
         header("AD:"),
         // Checked: no line breaks (settings::PcName).
         crate::settings::pc_name()
@@ -1191,6 +1266,21 @@ fn pairing_dir() -> anyhow::Result<std::path::PathBuf> {
         .or_else(|| std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".local/share")))
         .ok_or_else(|| anyhow::anyhow!("no HOME"))?
         .join("olink"))
+}
+
+/// Whether this phone was allowed before: a saved pairing with the same
+/// device id, name and model.
+fn is_known_phone(p: &crate::scp::server::Paired) -> bool {
+    let id = &p.peer_device_id;
+    if !(1..=32).contains(&id.len()) || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return false;
+    }
+    let Ok(dir) = pairing_dir() else { return false };
+    let Ok(text) = std::fs::read_to_string(dir.join(format!("pairing-{id}.json"))) else { return false };
+    let Ok(saved) = serde_json::from_str::<serde_json::Value>(&text) else { return false };
+    saved["peer_device_id"] == id.as_str()
+        && saved["peer_name"] == p.peer_sync.device_name.as_str()
+        && saved["peer_model"] == p.peer_sync.model_id.as_str()
 }
 
 fn save_pairing(p: &crate::scp::server::Paired) -> anyhow::Result<std::path::PathBuf> {

@@ -178,21 +178,6 @@ fn encrypt_frame(session_key: &[u8; 32], plaintext: &[u8]) -> anyhow::Result<Vec
     Ok(out)
 }
 
-async fn read_frame(s: &mut tokio::net::TcpStream) -> anyhow::Result<Vec<u8>> {
-    let n = s.read_u16().await? as usize;
-    let mut b = vec![0u8; n];
-    s.read_exact(&mut b).await?;
-    Ok(b)
-}
-
-async fn write_frame(s: &mut tokio::net::TcpStream, b: &[u8]) -> anyhow::Result<()> {
-    anyhow::ensure!(b.len() <= u16::MAX as usize, "frame too large");
-    s.write_u16(b.len() as u16).await?;
-    s.write_all(b).await?;
-    s.flush().await?;
-    Ok(())
-}
-
 /// The credential and phone the running server accepts (replaced on re-pair).
 static CURRENT: std::sync::Mutex<Option<(std::sync::Arc<AuthInfo>, std::net::IpAddr)>> = std::sync::Mutex::new(None);
 static STARTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);

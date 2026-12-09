@@ -28,8 +28,10 @@ Without `#demo` it shows the "Connect your phone" state.
   from anyone who can message the phone). Use `textContent` / the `el()`
   helper, never `innerHTML`. The only `innerHTML` is the QR SVG, which the
   app generates itself.
-- **The page never handles file paths.** "Send files…" and drag and drop
-  are done by the app's Rust side; the page only asks for the picker.
+- **The page never handles this computer's file paths.** "Send files…" and
+  drag and drop are done by the app's Rust side; the page only asks for the
+  picker. The Phone storage panel passes *phone* paths
+  (`/storage/emulated/0/...`), which Rust checks and maps to `~/Phone`.
 - Keep the element ids that `main.js` looks up (or change both together).
 
 ## Talking to the app
@@ -47,6 +49,9 @@ Without `#demo` it shows the "Connect your phone" state.
 | `get_settings` / `set_settings` | `{ settings }` | `cast_quality` (`smooth`/`balanced`/`sharp`), `scroll_mode` (`swipe`/`scroll`), `desktop_notifications`, `share_clipboard`, `start_on_login` (booleans), `theme` (`system`/`midnight`/`classic`), `pc_name` (text, ≤ 40 characters, no control characters; empty = the computer's name). `get_settings` also returns `computer_name` for the field's placeholder |
 | `answer_pairing` | `{ id, allow }` | Answer "Allow this phone to connect?" |
 | `ui_log` | `{ msg }` | Write a line to the app's log |
+| `phone_list` | `{ path }` | Entries of a phone folder (`/storage/emulated/0/...`): `[{name, path, dir, size, modified, uri}]`, folders first; `uri` is the entry's `file://` URI under `~/Phone` (empty while it isn't mounted) |
+| `phone_open` | `{ path }` | Open a phone file or folder through the `~/Phone` mount (default app / file manager) |
+| `phone_prefetch` | `{ paths }` | A drag of these phone files out of the page started: fetch them now. The drag itself is the web view's own (`draggable` rows, `text/uri-list` = the entries' `uri`), since on Wayland only a drag started by the real mouse press works |
 
 Events arrive on the `"phone"` channel as `{ kind, ... }`:
 

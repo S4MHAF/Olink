@@ -146,6 +146,20 @@ pub fn pc_name() -> String {
     if n.is_empty() { computer_name() } else { n }
 }
 
+/// The id the phone knows this PC by (12 hex digits). The phone keeps one
+/// key per id, so two computers used with the same phone need different
+/// ids, or pairing one makes the other's saved key stale. Read from
+/// `$XDG_CONFIG_HOME/olink/pc-id` (the installer writes one per machine);
+/// without that file it is the id Olink has always used.
+pub fn pc_id() -> &'static str {
+    static ID: LazyLock<String> = LazyLock::new(|| {
+        let file = path().with_file_name("pc-id");
+        let id = std::fs::read_to_string(file).unwrap_or_default().trim().to_ascii_uppercase();
+        if id.len() == 12 && id.bytes().all(|b| b.is_ascii_hexdigit()) { id } else { "4C494E555801".into() }
+    });
+    &ID
+}
+
 /// Replace the settings and save them (write a temp file, then rename).
 pub fn set(s: Settings) -> anyhow::Result<()> {
     let bytes = serde_json::to_vec_pretty(&s)?;

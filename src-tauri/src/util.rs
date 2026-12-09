@@ -137,3 +137,17 @@ mod tests {
         assert!(s.contains("\\u{1b}") && s.ends_with("\nnext"));
     }
 }
+
+/// This program's path. After an update replaced the file, Linux reports the
+/// running copy as "<path> (deleted)": use the new file at the same path.
+pub fn current_exe() -> std::io::Result<std::path::PathBuf> {
+    let p = std::env::current_exe()?;
+    let s = p.to_string_lossy();
+    if let Some(orig) = s.strip_suffix(" (deleted)") {
+        let orig = std::path::PathBuf::from(orig);
+        if orig.exists() {
+            return Ok(orig);
+        }
+    }
+    Ok(p)
+}

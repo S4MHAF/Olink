@@ -439,7 +439,7 @@ async fn att_dump(addr: bluer::Address) -> anyhow::Result<()> {
             if last == 0xFFFF { break; }
             start = last + 1;
         }
-        for (i, (decl, props, val, u)) in chars.iter().enumerate() {
+        for (i, (_decl, props, val, u)) in chars.iter().enumerate() {
             let mut f = vec![];
             for (bit, n) in [(0x02, "read"), (0x04, "write-no-resp"), (0x08, "write"),
                              (0x10, "notify"), (0x20, "indicate"), (0x40, "signed-write")] {

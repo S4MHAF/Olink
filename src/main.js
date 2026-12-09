@@ -58,6 +58,8 @@ function setConnected(on, peer) {
   $("pair-panel").hidden = on;
   $("screen-panel").hidden = !on;
   $("files-panel").hidden = !on;
+  $("phone-files-panel").hidden = !on;
+  if (on) setTimeout(() => loadPhoneFolder(pf.path), 1500); // give ~/Phone a moment to mount
   if (!on) {
     $("battery").hidden = true;
     setCasting(false);
@@ -425,6 +427,152 @@ settingsForm.addEventListener("change", async () => {
   }
 });
 
+// ---- Phone storage panel ---------------------------------------------------------------
+//
+// Names come from the phone: always textContent. Paths are phone paths
+// (/storage/emulated/0/...); the Rust side maps them to ~/Phone and checks them.
+
+const PHONE_ROOT = "/storage/emulated/0";
+const pf = { path: PHONE_ROOT, entries: [], selected: new Set(), loading: false, draggingOut: false, sort: loadSort() };
+
+function loadSort() {
+  try {
+    const s = JSON.parse(localStorage.getItem("pfSort") || "null");
+    if (s && ["name", "size", "modified"].includes(s.key) && typeof s.desc === "boolean") return s;
+  } catch (_) {}
+  return { key: "name", desc: false };
+}
+
+// Folders first (like Files), then by the chosen column.
+function sortEntries(list) {
+  const { key, desc } = pf.sort;
+  const by = {
+    name: (a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" }),
+    size: (a, b) => a.size - b.size,
+    modified: (a, b) => a.modified - b.modified,
+  }[key];
+  return [...list].sort((a, b) => {
+    if (a.dir !== b.dir) return a.dir ? -1 : 1;
+    const r = by(a, b) || a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" });
+    return desc ? -r : r;
+  });
+}
+
+function setSort(key) {
+  // Same column: flip the order. New column: dates and sizes start newest/biggest first.
+  pf.sort = pf.sort.key === key ? { key, desc: !pf.sort.desc } : { key, desc: key !== "name" };
+  try { localStorage.setItem("pfSort", JSON.stringify(pf.sort)); } catch (_) {}
+  renderPhoneFolder();
+}
+
+function pfStatus(text) {
+  $("pf-status").textContent = text || "";
+  $("pf-status").hidden = !text;
+}
+
+async function loadPhoneFolder(path) {
+  if (pf.loading) return;
+  pf.loading = true;
+  pfStatus("Loading…");
+  try {
+    const entries = await invoke("phone_list", { path });
+    pf.path = path;
+    pf.entries = entries || [];
+    pf.selected.clear();
+    renderPhoneFolder();
+    pfStatus(pf.entries.length ? "" : "This folder is empty.");
+  } catch (e) {
+    pfStatus(`Couldn't read this folder: ${errorText(e)}. If the phone is locked, unlock it and press Refresh.`);
+  } finally {
+    pf.loading = false;
+  }
+}
+
+function renderPhoneFolder() {
+  const crumbs = $("pf-crumbs");
+  crumbs.replaceChildren();
+  const rel = pf.path.slice(PHONE_ROOT.length).split("/").filter(Boolean);
+  const parts = [["Phone", PHONE_ROOT]];
+  rel.forEach((name, i) => parts.push([name, PHONE_ROOT + "/" + rel.slice(0, i + 1).join("/")]));
+  parts.forEach(([name, path], i) => {
+    if (i) crumbs.append(el("span", "pf__sep", "/"));
+    const b = el("button", "pf__crumb", name);
+    b.type = "button";
+    b.addEventListener("click", () => loadPhoneFolder(path));
+    crumbs.append(b);
+  });
+  $("pf-up").disabled = pf.path === PHONE_ROOT;
+
+  for (const c of document.querySelectorAll(".pf__col")) {
+    const on = c.dataset.sort === pf.sort.key;
+    c.classList.toggle("pf__col--on", on);
+    c.dataset.dir = on ? (pf.sort.desc ? "desc" : "asc") : "";
+    c.setAttribute("aria-pressed", String(on));
+  }
+  const ul = $("pf-list");
+  ul.replaceChildren();
+  for (const e of sortEntries(pf.entries)) {
+    const li = el("li", "pf__row");
+    li.dataset.path = e.path;
+    li.tabIndex = 0;
+    const ext = e.dir ? "" : (e.name.includes(".") ? e.name.split(".").pop().slice(0, 4).toUpperCase() : "FILE");
+    const icon = el("span", `pf__icon${e.dir ? " pf__icon--dir" : ""}`, e.dir ? "▸" : ext);
+    const name = el("span", "pf__name", e.name);
+    const meta = el("span", "pf__meta", e.dir ? "Folder" : fmtBytes(e.size));
+    const date = el("span", "pf__date", e.modified ? new Date(e.modified).toLocaleDateString() : "");
+    li.append(icon, name, meta, date);
+    li.title = e.name;
+    li.addEventListener("click", (ev) => {
+      if (!(ev.ctrlKey || ev.metaKey)) pf.selected.clear();
+      pf.selected.has(e.path) && (ev.ctrlKey || ev.metaKey) ? pf.selected.delete(e.path) : pf.selected.add(e.path);
+      for (const r of ul.children) r.classList.toggle("pf__row--sel", pf.selected.has(r.dataset.path));
+    });
+    li.addEventListener("dblclick", () => (e.dir ? loadPhoneFolder(e.path) : openPhone(e.path)));
+    li.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter") e.dir ? loadPhoneFolder(e.path) : openPhone(e.path);
+    });
+    // Dragging out: the web view's own drag (started by the real mouse
+    // press, which Wayland requires) carrying the file's ~/Phone URI.
+    if (e.uri) {
+      li.draggable = true;
+      li.addEventListener("dragstart", (ev) => dragOut(ev, e));
+      li.addEventListener("dragend", () => setTimeout(() => (pf.draggingOut = false), 500));
+    }
+    ul.append(li);
+  }
+}
+
+async function openPhone(path) {
+  try {
+    await invoke("phone_open", { path });
+  } catch (e) {
+    fail(e);
+  }
+}
+
+function dragOut(ev, entry) {
+  const picked = pf.selected.has(entry.path) && pf.selected.size > 1
+    ? pf.entries.filter((x) => pf.selected.has(x.path) && x.uri)
+    : [entry];
+  const uris = picked.map((x) => x.uri);
+  ev.dataTransfer.effectAllowed = "copy";
+  ev.dataTransfer.setData("text/uri-list", uris.join("\r\n"));
+  ev.dataTransfer.setData("text/plain", uris.join("\n"));
+  pf.draggingOut = true;
+  // Fetch them from the phone now, while the drag is still going.
+  invoke("phone_prefetch", { paths: picked.map((x) => x.path) }).catch(() => {});
+}
+
+function setupPhoneFiles() {
+  $("pf-up").addEventListener("click", () => {
+    if (pf.path === PHONE_ROOT) return;
+    loadPhoneFolder(pf.path.slice(0, pf.path.lastIndexOf("/")) || PHONE_ROOT);
+  });
+  $("pf-refresh").addEventListener("click", () => loadPhoneFolder(pf.path));
+  for (const c of document.querySelectorAll(".pf__col")) c.addEventListener("click", () => setSort(c.dataset.sort));
+  $("pf-open-folder").addEventListener("click", () => openPhone(pf.path));
+}
+
 // ---- Drag and drop ---------------------------------------------------------------------
 
 // The backend gets the dropped paths from the window event and sends them;
@@ -435,12 +583,14 @@ function setupDrop() {
   wv.onDragDropEvent((e) => {
     const type = e.payload.type;
     if (type === "enter") {
+      if (pf.draggingOut) return; // our own phone files on their way out
       $("drop-title").textContent = connected ? "Drop to send to your phone" : "Connect your phone first";
       $("drop-sub").textContent = connected ? "The phone asks you to accept." : "Then drop the files again.";
       $("drop").classList.toggle("drop--off", !connected);
       $("drop").hidden = false;
     } else if (type === "leave" || type === "drop") {
       $("drop").hidden = true;
+      if (type === "drop") pf.draggingOut = false;
     }
   });
 }
@@ -469,7 +619,13 @@ function demo(cmd, args) {
       { kind: "notification", app: "WhatsApp", title: "Sam", text: "Are you still coming tonight?" },
     ];
   }
-  if (cmd === "start_cast" || cmd === "pick_files_to_send" || cmd === "open_received_folder") {
+  if (cmd === "phone_list") {
+    if (!DEMO) return [];
+    const f = (name, size, dir = false) => ({ name, path: `${args.path}/${name}`, dir, size, modified: Date.now() - size });
+    return [f("DCIM", 0, true), f("Download", 0, true), f("Documents", 0, true), f("Pictures", 0, true),
+      f("notes.pdf", 1042989), f("IMG_2041.jpg", 3145728), f("holiday-video.mp4", 734003200)];
+  }
+  if (cmd === "start_cast" || cmd === "pick_files_to_send" || cmd === "open_received_folder" || cmd === "phone_open" || cmd === "phone_prefetch") {
     throw new Error("Open this inside the app to use the phone.");
   }
   return null;
@@ -478,6 +634,7 @@ function demo(cmd, args) {
 (async function init() {
   invoke("get_settings").then((s) => s && applyTheme(s.theme)).catch(() => {});
   setupDrop();
+  setupPhoneFiles();
   if (tauri?.event) {
     await tauri.event.listen("phone", (e) => onEvent(e.payload));
   }

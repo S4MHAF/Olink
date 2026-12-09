@@ -59,6 +59,9 @@ gstreamer-video = { version = "0.24", features = ["v1_22"] }
 gtk = "0.18"
 # inotify, mallopt/malloc_trim (keeping the background app small and idle).
 libc = "0.2"
+# `olink mount`: the phone's storage as a read-only folder (pure Rust,
+# mounts through fusermount3; no libfuse headers needed).
+fuser = { version = "0.15", default-features = false }
 
 [features]
 # Turn these on as the native layers land.

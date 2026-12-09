@@ -19,6 +19,7 @@ mod discovery;
 mod events;
 mod instance;
 mod ipc;
+mod phonemount;
 mod protocol;
 mod scp;
 mod settings;
@@ -61,6 +62,105 @@ fn main() {
             match ipc::cli_request("status", serde_json::Value::Null) {
                 Some(Ok(v)) => println!("{}", v.as_str().unwrap_or("0")),
                 _ => println!("0"),
+            }
+            return;
+        }
+        // `olink files [ls <path> | <api> [json body]]`: ask the phone about its
+        // storage (see scp::phonefiles) and print the phone's JSON answer.
+        // `olink mount [folder]`: the phone's storage as a read-only folder
+        // (default ~/Phone) while this runs.
+        Some("mount") => {
+            let with_parent = args.iter().any(|a| a == "--with-parent");
+            let folder = args[1..].iter().find(|a| !a.starts_with("--")).map(std::path::PathBuf::from);
+            if let Err(e) = phonemount::run(folder, with_parent) {
+                eprintln!("{e:#}");
+                std::process::exit(1);
+            }
+            return;
+        }
+        // `olink files rename|mkdir|cp|mv|rm …`: change files on the phone.
+        Some("files") if matches!(args.get(1).map(String::as_str), Some("rename" | "mkdir" | "cp" | "mv" | "rm")) => {
+            let rest = &args[2..];
+            let req = match (args[1].as_str(), rest) {
+                ("rename", [path, name]) => serde_json::json!({"op": "rename", "path": path, "name": name}),
+                ("mkdir", [parent, name]) => serde_json::json!({"op": "mkdir", "path": parent, "name": name}),
+                ("cp", [dest, paths @ ..]) if !paths.is_empty() => serde_json::json!({"op": "copy", "dest": dest, "paths": paths}),
+                ("mv", [dest, paths @ ..]) if !paths.is_empty() => serde_json::json!({"op": "move", "dest": dest, "paths": paths}),
+                ("rm", paths) if !paths.is_empty() => serde_json::json!({"op": "delete", "paths": paths}),
+                _ => {
+                    eprintln!("usage: olink files rename <path> <new name> | mkdir <folder> <name> | cp <to folder> <path>… | mv <to folder> <path>… | rm <path>…");
+                    std::process::exit(2);
+                }
+            };
+            match ipc::cli_request_timeout("phone_files_op", req, std::time::Duration::from_secs(150)) {
+                Some(Ok(_)) => println!("done"),
+                Some(Err(e)) => {
+                    eprintln!("{e}");
+                    std::process::exit(1);
+                }
+                None => {
+                    eprintln!("Olink isn't running (or didn't answer).");
+                    std::process::exit(1);
+                }
+            }
+            return;
+        }
+        // `olink files get <phone path>...`: copy phone files to ~/Downloads/Olink.
+        Some("files") if args.get(1).map(String::as_str) == Some("get") => {
+            let paths: Vec<String> = args[2..].to_vec();
+            if paths.is_empty() {
+                eprintln!("usage: olink files get /storage/emulated/0/<file>...");
+                std::process::exit(2);
+            }
+            match ipc::cli_request_timeout("phone_files_get", serde_json::json!({ "paths": paths }), std::time::Duration::from_secs(3600)) {
+                Some(Ok(v)) => {
+                    for p in v.as_array().into_iter().flatten() {
+                        println!("{}", p.as_str().unwrap_or_default());
+                    }
+                }
+                Some(Err(e)) => {
+                    eprintln!("{e}");
+                    std::process::exit(1);
+                }
+                None => {
+                    eprintln!("Olink isn't running (or didn't answer).");
+                    std::process::exit(1);
+                }
+            }
+            return;
+        }
+        Some("files") => {
+            let (api, body) = match args.get(1).map(String::as_str) {
+                None | Some("root") => ("file.root".to_string(), serde_json::json!({})),
+                Some("ls") => {
+                    let path = args.get(2).cloned().unwrap_or_else(|| "/storage/emulated/0".into());
+                    ("file.path.list".to_string(), serde_json::json!({"filePath": path, "pageNo": 1, "pageSize": 500, "sortOrder": 0, "needThumbnail": false}))
+                }
+                Some(api) => {
+                    let body = match args.get(2) {
+                        Some(j) => match serde_json::from_str(j) {
+                            Ok(v) => v,
+                            Err(e) => {
+                                eprintln!("body is not JSON: {e}");
+                                std::process::exit(2);
+                            }
+                        },
+                        None => serde_json::json!({}),
+                    };
+                    (api.to_string(), body)
+                }
+            };
+            let req = serde_json::json!({ "api": api, "body": body });
+            match ipc::cli_request_timeout("phone_files", req, std::time::Duration::from_secs(40)) {
+                Some(Ok(v)) => println!("{}", serde_json::to_string_pretty(&v).unwrap_or_default()),
+                Some(Err(e)) => {
+                    eprintln!("{e}");
+                    std::process::exit(1);
+                }
+                None => {
+                    eprintln!("Olink isn't running (or didn't answer).");
+                    std::process::exit(1);
+                }
             }
             return;
         }
@@ -122,6 +222,7 @@ fn main() {
                     events::Event::PairRequest { .. } => desktop::open_window(),
                     events::Event::Connected { .. } => desktop::set_status("Phone: connected"),
                     events::Event::Disconnected => desktop::set_status("Phone: not connected"),
+                    events::Event::Notification { app, title, .. } => desktop::note_notification(app, title),
                     _ => {}
                 }
                 status::on_event(&ev);
@@ -216,7 +317,7 @@ fn run_window() {
             if let Err(e) = connected {
                 // Not started by the background process (or it's gone): start it.
                 tracing::warn!("no background process ({e}); starting it");
-                if let Ok(exe) = std::env::current_exe() {
+                if let Ok(exe) = crate::util::current_exe() {
                     let _ = std::process::Command::new(exe).spawn();
                 }
                 std::process::exit(0);
@@ -243,6 +344,9 @@ fn run_window() {
             commands::ui_log,
             commands::phone_state,
             commands::start_cast,
+            commands::phone_list,
+            commands::phone_open,
+            commands::phone_prefetch,
         ])
         .run(tauri::generate_context!())
         .expect("error while running the window");

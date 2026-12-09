@@ -19,6 +19,7 @@ pub const CIPHER_P256_SHA512: i32 = 100;
 pub const NEXT_PROTOCOL: &str = "AES_256_CBC-HMAC_SHA256";
 
 pub mod ukey2_type {
+    #[allow(dead_code)] // protocol reference: we never send alerts
     pub const ALERT: i32 = 1;
     pub const CLIENT_INIT: i32 = 2;
     pub const SERVER_INIT: i32 = 3;
@@ -74,6 +75,7 @@ pub struct ClientFinished {
     pub iv_spec: Vec<u8>,
 }
 
+#[allow(dead_code)] // protocol reference: we never send alerts
 #[derive(Clone, PartialEq, Message)]
 pub struct Alert {
     #[prost(int32, tag = "1")]
@@ -171,7 +173,8 @@ fn hkdf32(ikm: &[u8], salt: &[u8], info: &[u8]) -> [u8; 32] {
 pub struct Ukey2Result {
     /// HKDF(derived, "UKEY2 v1 auth", transcript) — the verification string.
     pub auth_string: [u8; 32],
-    /// HKDF(derived, "UKEY2 v1 next", transcript).
+    /// HKDF(derived, "UKEY2 v1 next", transcript). Unused by the phone's protocol.
+    #[allow(dead_code)]
     pub next_secret: [u8; 32],
     /// D2D "client" key — the AES-256-GCM session key used in BOTH directions.
     pub session_key: [u8; 32],
@@ -262,6 +265,7 @@ impl Responder {
 }
 
 /// UKey2 initiator — mirrors the phone. Used only to test the responder.
+#[cfg(test)]
 pub struct Initiator {
     secret: EphemeralPrivateKey,
     client_init_msg: Vec<u8>,
@@ -269,6 +273,7 @@ pub struct Initiator {
     iv_spec: Vec<u8>,
 }
 
+#[cfg(test)]
 impl Initiator {
     pub fn new() -> (Self, Vec<u8>) {
         let (secret, point) = new_key().expect("keygen");

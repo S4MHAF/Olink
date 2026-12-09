@@ -202,6 +202,76 @@ Also fixed in the 2026-11-21 review:
   `npm run tauri build` (GStreamer bundled). ufw profile "Olink".
 - Release build by hand: `cargo build --release --features tauri/custom-protocol`.
 
+## Phone files (browsing the phone's storage), listing works (2026-11-23)
+
+From O+ Connect for Windows 17.100.11 (its Electron sources come back whole
+from the shipped `.map` files; `neon-bridge/index.node` holds the Rust side).
+Its file manager sends JSON requests on the **same OPPO Share win channel**
+(`app:oshare.win.agent`) we already connect to, plain UTF-8 like
+`serverstart`: `{api, sessionId, header {clientVersion "1.0.0", apilevel "1"},
+body}`. The phone answers gzip'd on that channel with the same `sessionId`
+(`scp/phonefiles.rs`, which also lists the field names).
+
+- Confirmed: `file.root` (categories with counts) and `file.path.list`
+  (`filePath`, `pageNo`, `pageSize`, `sortOrder`, `needThumbnail`).
+- Try it: `olink files` (root), `olink files ls /storage/emulated/0`,
+  `olink files <api> '<json body>'`. Only read-only APIs are let through.
+- Seen, not tried yet: `file.category.query` (`categoryId`), `file.operate`
+  (rename/delete/move/copy/mkdir), `file.recently.list`, `file.list.search`,
+  `album.list`, `app.permissions`; status 1001 = file manager missing.
+- **Download works** (2026-11-23, `oshare::pull_files`, `olink files get
+  <phone path>…` → `~/Downloads/Olink`). From `OShareTransferSDK.dll`
+  (.NET, decompiled with ilspycmd 9.1): send `websocket.request {method:
+  "clientstart"}` on the win channel → the phone starts a share server and
+  answers `serverstart {ip, port}` → connect `wss://…/websocket` with the
+  phone-issued client cert, ack its versionNegotiation, send
+  `action:2:downloadRequest?{files: [{fileId, url, filePath, name, size,
+  isfolder}], senderId, senderName, taskId}`. **`filePath` is what the phone
+  reads** (only `url` → it serves 0 bytes). The ack is a `/bigmessage`
+  pointer to the phone's own offer (`file[]` with *its* fileIds); then `GET
+  /download?taskId&fileId` **with header `nd_zip: false`** (without it the
+  phone drops the connection) returns the file itself, still labelled
+  `application/zip`. Raw vs zip follows the response's `nd_zip` header
+  (HttpDownloadManager.chooseNeedZip); `Oshare-Transfer-Type: folder-stream`
+  (folders) isn't handled yet.
+- **`~/Phone` (FUSE, `phonemount.rs`)**: the background app runs `olink
+  mount --with-parent` while the win channel is up (unmounts when the phone
+  or the app goes away). Listings via `file.path.list` (15 s cache); a file
+  is fetched whole on first read into `~/.cache/olink/phone/` (keyed by path,
+  size, mtime), on its own thread so listings never wait for a fetch.
+  Thumbnailers/indexers (by process name) never trigger a fetch, and the
+  file manager's own content-type peeks don't fetch files over 16 MB (a
+  260 MB `.apkm` froze the whole mount before; apps opening a file still
+  fetch it). rename/mv/unlink/rmdir/mkdir → `file.operate` (`phonefiles::Op`:
+  1 rename, 2 mkdir, 3 copy, 4 move, 5 delete with option 2 = the Windows
+  app's normal delete). `.Trash-*` folders refused, so Nautilus offers a
+  direct delete. Writing contents: EROFS for now.
+- Seen 2026-11-23: after an *automatic* reconnect the phone sometimes
+  doesn't answer file requests for a while (screen locked?); they work again
+  later / after unlocking.
+- Next: folders (`Oshare-Transfer-Type: folder-stream`), writing files.
+- Keyboard and mouse sharing lives in `app_process/screenshare.exe`
+  ("Kms"): the PC runs a TCP server, announces port + a random password on
+  DataBus topic `Oplus_KeyMouseLink`, the phone connects, events are
+  AES-GCM. Ability values 1000 (keyboard-mouse + extension) / 2000
+  (keyboard-mouse only). Wire format not decoded yet.
+
+## Not done yet (2026-11-23)
+
+- **Auto-reconnect after Olink restarts**: the phone doesn't come back by
+  itself (measured 150 s). It listens on 10150 (SDP), 10152 (SCP) and 46888;
+  a bare `QUERY * HTTP/1.1` to its 10150 got an empty reply. Windows'
+  `pantaChannelService.exe` has "isAutoReConnect" paths: next, decompile it
+  (Ghidra 12.2 is in `~/oplus-connect-research/tools`, script
+  `ghidra-scripts/DecompileByString.java`).
+- **Keyboard and mouse sharing**: see above (screenshare.exe "Kms"); DataBus
+  `Oplus_KeyMouseLink` `kms_ability_sync {socket_port, randomPwd, testData}`,
+  then the phone connects to the PC's TCP server; framed messages (magic +
+  body length), `eventType`, `seqc`, AES-GCM. Event fields seen: deltaX,
+  deltaY, clickCount, btnType, keyCode, modifier, scrollPhase,
+  momentumPhase, cross_edge, cursor_cross. Byte layout and key derivation:
+  next, from Ghidra.
+
 ## Settings
 
 `settings.rs`: `~/.config/olink/settings.json` with

@@ -24,6 +24,13 @@ Hyprland.
 - Clipboard both ways (password-manager copies are never sent).
 - Files and folders both ways: **Send files…**, **Send folder…**, drag and
   drop, or share to the PC from the phone.
+- **Phone storage** in the window: browse the phone, double-click to open,
+  drag files out to Files, a browser upload, a cloud folder, anywhere.
+- The phone's storage as a folder: while the phone is connected it's
+  mounted at `~/Phone`, so Nautilus can browse it, open files, rename, move
+  and delete them (no copying new files in yet; use **Send files…**). Or from
+  a terminal: `olink files ls <folder>`, `olink files get <file>…`,
+  `olink files rename|mkdir|cp|mv|rm …`.
 - Phone notifications as desktop pop-ups, battery level.
 - The phone screen in a window you control with mouse, trackpad and keyboard,
   or just one app while the phone stays free to use.
@@ -58,7 +65,7 @@ The script keeps your home path (and so your username) out of the binary.
 
 Runtime needs: WebKitGTK 4.1, GTK 3, libayatana-appindicator, GStreamer with
 the good/bad plugins, libnice and gst-libav (phone screen), wl-clipboard,
-libnotify, xdg-desktop-portal.
+libnotify, xdg-desktop-portal, fuse3 (`fusermount3`, for `~/Phone`).
 
 ### Firewall
 

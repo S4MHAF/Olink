@@ -52,6 +52,8 @@ pub fn ack_frame(session: u16, seq: u16) -> Vec<u8> {
 }
 
 /// What a decoded ICDF frame asks us to do.
+// Some fields are only read through `Debug` in the protocol log.
+#[allow(dead_code)]
 #[derive(Debug)]
 pub enum Event {
     Config(String),

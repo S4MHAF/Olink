@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 256 256">
+  <!-- Olink tray icon, in the style of the "O+ Connect" app icon: a rounded
+       hexagon band in two interlocking halves around a diamond (redrawn as
+       vector art for Olink). -->
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#f1f5fb"/>
+    </linearGradient>
+    <linearGradient id="blue" x1="0.25" y1="0" x2="0.55" y2="1">
+      <stop offset="0" stop-color="#4a96ff"/>
+      <stop offset="0.55" stop-color="#2369fb"/>
+      <stop offset="1" stop-color="#0f4fe6"/>
+    </linearGradient>
+    <linearGradient id="cyan" x1="0.6" y1="0" x2="0.35" y2="1">
+      <stop offset="0" stop-color="#8ef0ff"/>
+      <stop offset="0.5" stop-color="#3ccdfb"/>
+      <stop offset="1" stop-color="#16aef2"/>
+    </linearGradient>
+    <!-- band = rounded hexagon minus the diamond -->
+    <mask id="band" maskUnits="userSpaceOnUse" x="0" y="0" width="256" height="256">
+      <polygon points="72,128 104,76 152,76 184,128 152,180 104,180"
+               fill="#fff" stroke="#fff" stroke-width="40" stroke-linejoin="round"/>
+      <polygon points="128,94 147,128 128,162 109,128"
+               fill="#000" stroke="#000" stroke-width="8" stroke-linejoin="round"/>
+    </mask>
+    <!-- the two halves: split from the top edge to the diamond's top, and
+         (turned half round) from the diamond's bottom to the bottom edge -->
+    <clipPath id="left"><polygon points="0,0 152,0 152,36 128,90 105,128 128,166 104,220 106,256 0,256"/></clipPath>
+    <clipPath id="right"><polygon points="256,0 152,0 152,36 128,90 151,128 128,166 104,220 106,256 256,256"/></clipPath>
+    <filter id="fold" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="5"/></filter>
+    <filter id="drop" x="-30%" y="-30%" width="160%" height="160%">
+      <feDropShadow dx="0" dy="8" stdDeviation="9" flood-color="#1d5bff" flood-opacity="0.22"/>
+    </filter>
+    <linearGradient id="gloss" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.35"/>
+      <stop offset="0.45" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+
+  <rect x="6" y="6" width="244" height="244" rx="58" fill="url(#tile)"/>
+  <rect x="6.5" y="6.5" width="243" height="243" rx="57.5" fill="none" stroke="#000" stroke-opacity="0.06"/>
+
+  <g filter="url(#drop)">
+    <g mask="url(#band)">
+      <!-- left (blue) half; the cyan half folds over it at the top -->
+      <g clip-path="url(#left)">
+        <rect width="256" height="256" fill="url(#blue)"/>
+        <path d="M152 36 L128 90" stroke="#0a2a8f" stroke-opacity="0.45" stroke-width="22" filter="url(#fold)"/>
+      </g>
+      <!-- right (cyan) half; the blue half folds over it at the bottom -->
+      <g clip-path="url(#right)">
+        <rect width="256" height="256" fill="url(#cyan)"/>
+        <path d="M128 166 L104 220" stroke="#0757a0" stroke-opacity="0.40" stroke-width="22" filter="url(#fold)"/>
+      </g>
+      <!-- soft light across the top of the band -->
+      <rect width="256" height="256" fill="url(#gloss)"/>
+    </g>
+  </g>
+</svg>

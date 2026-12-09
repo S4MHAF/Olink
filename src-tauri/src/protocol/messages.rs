@@ -19,6 +19,10 @@
 //! the task types below; everything after the `?` (the original `MASK`
 //! character) is the JSON command body.
 
+// A catalogue of the protocol as recovered: not every message, code or
+// constant is used by Olink yet, and they stay here as the reference.
+#![allow(dead_code)]
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 

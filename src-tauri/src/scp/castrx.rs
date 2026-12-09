@@ -199,7 +199,7 @@ impl Receiver {
 
         // m-line index → mid, filled from our offer (the phone wants both).
         let mids: Arc<Mutex<Vec<String>>> = Arc::default();
-        let mut offer_fn: Option<Box<dyn FnOnce(gst::Element)>> = None;
+        let mut offer_fn: Option<Box<dyn FnOnce(gst::Element)>>;
 
         {
             let out = out.clone();
@@ -290,10 +290,10 @@ impl Receiver {
                         // Send on both: ours (which the phone adopts) and the phone's.
                         if let Some(c) = our_channel.lock().unwrap().as_ref() {
                             println!("  → datachannel \"linux\" (answering interaction) {consult}");
-                            c.send_string(Some(consult.as_str()));
+                            let _ = c.send_string_full(Some(consult.as_str()));
                         }
                         println!("  → datachannel {:?} (answering interaction) {consult}", ch2.label());
-                        ch2.send_string(Some(consult.as_str()));
+                        let _ = ch2.send_string_full(Some(consult.as_str()));
                     }
                 });
                 None
@@ -661,7 +661,7 @@ fn forward_input(sink_pad: &gst::Pad, channel: SharedChannel, w: u16, h: u16) {
                         println!("  input: swipe ({:.0},{:.0}) → ({:.0},{:.0}): {} scroll events, {} ms", sw.sx, sw.sy, sw.fx, sw.fy, sw.n, sw.last - sw.t);
                         let up = uibc::touch(uibc::TouchAction::Up, clamp(sw.fx, w), clamp(sw.fy, h), w, h, now);
                         if let Some(ch) = channel.lock().unwrap().as_ref() {
-                            ch.send_data(Some(&glib::Bytes::from_owned(up)));
+                            let _ = ch.send_data_full(Some(&glib::Bytes::from_owned(up)));
                         }
                         return;
                     });
@@ -697,7 +697,7 @@ fn forward_input(sink_pad: &gst::Pad, channel: SharedChannel, w: u16, h: u16) {
         if !msgs.is_empty() {
             if let Some(ch) = channel.lock().unwrap().as_ref() {
                 for m in msgs {
-                    ch.send_data(Some(&glib::Bytes::from_owned(m)));
+                    let _ = ch.send_data_full(Some(&glib::Bytes::from_owned(m)));
                 }
             }
         }
@@ -738,13 +738,11 @@ fn build_window(sink: &gst::Element, id: u64, out: tokio::sync::mpsc::UnboundedS
     use gtk::{gdk, glib as gglib};
     // gstreamer-rs and gtk-rs use different glib crate versions: hand the
     // widget across as a raw pointer (same C object).
-    let obj: glib::Object = sink.property("widget");
+    let obj: glib::Object = glib::prelude::ObjectExt::property(sink, "widget");
     let widget: gtk::Widget = unsafe {
         gglib::translate::from_glib_none(<glib::Object as glib::translate::ToGlibPtr<*mut glib::gobject_ffi::GObject>>::to_glib_none(&obj).0 as *mut gtk::ffi::GtkWidget)
     };
-    let nav = sink
-        .clone()
-        .dynamic_cast::<gstreamer_video::Navigation>()
+    let nav = glib::prelude::Cast::dynamic_cast::<gstreamer_video::Navigation>(sink.clone())
         .map_err(|_| anyhow::anyhow!("the video sink is not a GstNavigation"))?;
 
     let win = gtk::Window::new(gtk::WindowType::Toplevel);

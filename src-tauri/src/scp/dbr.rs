@@ -16,6 +16,7 @@
 //! ```
 
 pub const DATABUS_SESSION: u16 = 8;
+#[allow(dead_code)] // protocol reference: not handled yet
 pub const MSG_TOPO: u8 = 2;
 pub const MSG_HELLO: u8 = 3;
 

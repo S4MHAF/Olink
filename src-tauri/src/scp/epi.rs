@@ -27,7 +27,9 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 pub const MSG_OFFER: u8 = 1;
 pub const MSG_ANSWER: u8 = 2;
+#[allow(dead_code)] // protocol reference: not handled yet
 pub const MSG_PROBE: u8 = 3;
+#[allow(dead_code)] // protocol reference: not handled yet
 pub const MSG_PROBE_ANSWER: u8 = 4;
 
 /// Build our OFFER payload (without the length prefix).
@@ -189,18 +191,6 @@ pub fn capex_sync_query(profiles: &[&str]) -> Vec<u8> {
     b
 }
 
-/// CapEx response: type 2, queryType, u32 (queryType 2|3), u16 recordCount,
-/// then per record: "profileId;" "name;" u16 nChannels, per channel:
-/// u16 id, "name;", u16, u8, u16  (`service/i.java y()`). Empty for now.
-pub fn capex_empty_response(query_type: u8) -> Vec<u8> {
-    let mut b = vec![2, query_type];
-    if query_type == 2 || query_type == 3 {
-        b.extend_from_slice(&[0, 0, 0, 0]);
-    }
-    b.extend_from_slice(&[0, 0]);
-    b
-}
-
 /// One service agent we advertise in CapEx.
 pub struct Agent<'a> {
     pub agent_id: u16,
@@ -295,6 +285,7 @@ pub struct ServiceConnRequest {
     pub local_agent: u16,  // the phone's
     pub profile: String,
     pub sessions: Vec<u16>,
+    #[allow(dead_code)] // parsed for the debug log
     pub channels: Vec<u16>,
 }
 
