@@ -7,12 +7,21 @@
 pub mod dbr;
 pub mod epi;
 pub mod icdf;
+// Desktop-only services. `olink_core` is set by the Android build
+// (android/core), which only needs pairing, the data channel and clipboard.
+#[cfg(not(olink_core))]
 pub mod oshare;
+#[cfg(not(olink_core))]
 pub mod castrx;
+#[cfg(not(olink_core))]
 pub mod uibc;
+#[cfg(not(olink_core))]
 pub mod odmf;
+#[cfg(not(olink_core))]
 pub mod pcsend;
+#[cfg(not(olink_core))]
 pub mod phoneapps;
+#[cfg(not(olink_core))]
 pub mod phonefiles;
 pub mod pcclip;
 pub mod server;

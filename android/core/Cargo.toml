@@ -1,0 +1,41 @@
+[package]
+name = "olinkpad"
+version = "0.1.0"
+description = "Olink for Android tablets: the phone's clipboard over O+ Connect, native core"
+edition = "2021"
+publish = false
+
+# Built with cargo-ndk by android/build.sh. The protocol code is the desktop
+# app's own `scp` module (src-tauri/src/scp), compiled with `olink_core` so
+# the desktop-only services (files, screen) stay out.
+
+[lib]
+crate-type = ["cdylib"]
+path = "src/lib.rs"
+
+[dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "sync", "macros", "io-util", "process"] }
+prost = "0.13"
+aes-gcm = "0.10.3"
+aws-lc-rs = "1.19"
+hkdf = "0.12.4"
+hmac = "0.12.1"
+sha2 = "0.10.9"
+rand = "0.8"
+hex = "0.4.3"
+serde_json = "1"
+anyhow = "1"
+tracing = "0.1"
+qrcode = { version = "0.14.1", default-features = false }
+libc = "0.2"
+jni = { version = "0.21", default-features = false }
+
+[profile.release]
+strip = true
+lto = true
+codegen-units = 1
+opt-level = "s"
+panic = "unwind"
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(olink_core)"] }

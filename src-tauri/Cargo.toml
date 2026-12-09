@@ -73,3 +73,7 @@ pairing = []
 strip = true
 lto = true
 codegen-units = 1
+
+# `olink_core`: set by the Android build (android/core), see scp/mod.rs.
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(olink_core)"] }
