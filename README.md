@@ -7,10 +7,6 @@
 
 <h1 align="center">Olink</h1>
 
-<p align="center">
-  <a href="https://github.com/whozdgt/Olink/actions/workflows/build.yml"><img src="https://github.com/whozdgt/Olink/actions/workflows/build.yml/badge.svg" alt="Build"></a>
-</p>
-
 > [!NOTE]
 > **This is an unofficial fork of [whozdgt/Olink](https://github.com/whozdgt/Olink).**
 > Olink itself, including the protocol work, pairing, clipboard, file transfer
