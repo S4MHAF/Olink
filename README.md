@@ -14,10 +14,9 @@
 > contributors. For the original app, its releases and support, go there.
 > This fork is not affiliated with or endorsed by whozdgt or OPPO.
 
-<p align="center">
-  <a href="docs/demo/olink-demo.mp4"><img src="docs/demo/poster.png" width="80%" alt="Demo video: files and clipboard between Linux and an OPPO phone"></a><br>
-  <sub>Click the picture for the demo video (37 s, with sound).</sub>
-</p>
+https://github.com/user-attachments/assets/220590b0-7d94-41c4-b29b-0d20a89f1dd6
+
+<p align="center"><sub>Demo, 37 s, with sound (<a href="docs/demo/olink-demo.mp4">video file</a>).</sub></p>
 
 ## What this fork changes
 
