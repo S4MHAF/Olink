@@ -79,11 +79,22 @@ makepkg -si
 
 Uninstall with `sudo pacman -R olink`.
 
-### AppImage (any distribution)
+### AppImage
 
-Download `Olink-<version>-x86_64.AppImage` from
-[Releases](https://github.com/whozdgt/Olink/releases), make it executable and
-run it. Or build it yourself:
+Download the `.AppImage` file from
+[this fork's Releases](https://github.com/S4MHAF/Olink/releases), then make it
+executable and run it:
+
+```bash
+chmod +x Olink-*-x86_64.AppImage
+./Olink-*-x86_64.AppImage
+```
+
+It needs glibc 2.39 or newer: Fedora 40+, Ubuntu 24.04+, Debian 13+, or a
+current Arch-based system. For the original Olink without this fork's changes,
+use [whozdgt's Releases](https://github.com/whozdgt/Olink/releases).
+
+Or build it yourself:
 
 ```bash
 npm install
