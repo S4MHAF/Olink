@@ -139,6 +139,26 @@ pub fn use_external_gtk() {
     EXTERNAL_GTK.store(true, std::sync::atomic::Ordering::SeqCst);
 }
 
+/// Update an open cast window's title after a language change. No-op until
+/// the app has put the cast window on Tauri's GTK loop.
+pub fn retitle_cast_window() {
+    if !EXTERNAL_GTK.load(std::sync::atomic::Ordering::SeqCst) {
+        return;
+    }
+    let title = crate::i18n::t("cast.title", &[]);
+    glib::MainContext::default().invoke(move || {
+        use gtk::prelude::*;
+        CAST_WIN.with(|c| {
+            let c = c.borrow();
+            let Some((_, win)) = c.as_ref() else { return };
+            win.set_title(&title);
+            if let Some(bar) = win.titlebar().and_then(|w| w.downcast::<gtk::HeaderBar>().ok()) {
+                bar.set_title(Some(&title));
+            }
+        });
+    });
+}
+
 fn init_once() {
     static INIT: std::sync::Once = std::sync::Once::new();
     INIT.call_once(|| {
@@ -746,11 +766,12 @@ fn build_window(sink: &gst::Element, id: u64, out: tokio::sync::mpsc::UnboundedS
         .map_err(|_| anyhow::anyhow!("the video sink is not a GstNavigation"))?;
 
     let win = gtk::Window::new(gtk::WindowType::Toplevel);
-    win.set_title("Phone");
+    let title = crate::i18n::t("cast.title", &[]);
+    win.set_title(&title);
     // Our own title bar with a close button: the compositor didn't decorate
     // the plain window (no ×, so it couldn't be closed from the PC).
     let bar = gtk::HeaderBar::new();
-    bar.set_title(Some("Phone"));
+    bar.set_title(Some(&title));
     bar.set_show_close_button(true);
     win.set_titlebar(Some(&bar));
     win.set_default_size(440, 968);
@@ -811,6 +832,14 @@ fn build_window(sink: &gst::Element, id: u64, out: tokio::sync::mpsc::UnboundedS
     Ok(())
 }
 
+/// Work around a GStreamer `gtkglsink` + GTK3 Wayland/EGL bug: each `gtkglsink`
+/// creates a `GstGLDisplayWayland` wrapping GDK's shared `wl_display`, and
+/// finalizing it when a cast ends calls `eglTerminate()` on GDK's own shared
+/// `EGLDisplay` — causing every subsequent cast window's `GtkGLArea` to fail
+/// with "No available configurations for the given pixel format". Keeping the
+/// `gst.gl.GLDisplay` context alive prevents that premature `eglTerminate()`.
+static HELD_GL_DISPLAYS: Mutex<Vec<gst::Context>> = Mutex::new(Vec::new());
+
 /// webrtcbin src pad → decodebin → video window / audio output.
 fn link_decoder(pipeline: &gst::Pipeline, pad: &gst::Pad, channel: SharedChannel, id: u64, out: tokio::sync::mpsc::UnboundedSender<Value>) -> anyhow::Result<()> {
     if pad.current_caps().or_else(|| Some(pad.query_caps(None))).is_some_and(|c| c.structure(0).is_some_and(|s| s.get::<&str>("media").ok() == Some("video"))) {
@@ -855,9 +884,13 @@ fn link_decoder(pipeline: &gst::Pipeline, pad: &gst::Pad, channel: SharedChannel
                         own_window(sink, id, out.clone());
                     }
                 }
-                let ok = pipeline.add(&bin).is_ok()
-                    && bin.sync_state_with_parent().is_ok()
-                    && bin.static_pad("sink").is_some_and(|p| dpad.link(&p).is_ok());
+                let synced = pipeline.add(&bin).is_ok() && bin.sync_state_with_parent().is_ok();
+                if synced && *GTK_SINK == Some("gtkglsink") && name.starts_with("video/") {
+                    if let Some(ctx) = bin.by_name("vsink").and_then(|s| s.context("gst.gl.GLDisplay")) {
+                        HELD_GL_DISPLAYS.lock().unwrap_or_else(|p| p.into_inner()).push(ctx);
+                    }
+                }
+                let ok = synced && bin.static_pad("sink").is_some_and(|p| dpad.link(&p).is_ok());
                 if ok && name.starts_with("video/") {
                     let s = caps.structure(0);
                     let w = s.and_then(|s| s.get::<i32>("width").ok()).unwrap_or(1080) as u16;

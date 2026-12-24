@@ -21,7 +21,7 @@
 
 ## What this fork changes
 
-Based on Olink 0.1.1, so upstream changes from 0.1.2 on are not merged yet.
+Based on Olink 0.1.3.
 
 - **Phone storage**: browse, open, rename, move and delete the phone's files,
   in the window, with `olink files …`, or as a folder at `~/Phone`.
@@ -43,8 +43,8 @@ PC-connection protocol ("O+ Connect" / Device connect → PC in ColorOS), so the
 phone connects **directly to Linux** over Wi-Fi: no OPPO PC app, no cloud, no
 account.
 
-Built and tested with ColorOS 16 (OPPO Find X9 Ultra) on Arch / CachyOS with
-Hyprland.
+**ColorOS 17 compatible** (and still works on ColorOS 16). Built and tested on
+an OPPO Find X9 Ultra with Arch / CachyOS and Hyprland.
 
 - Pair by scanning a QR code, then allow the phone on the PC; afterwards the
   phone reconnects by itself.
@@ -82,6 +82,10 @@ Uninstall with `sudo pacman -R olink`.
 
 ### AppImage (any distribution)
 
+Download `Olink-<version>-x86_64.AppImage` from
+[Releases](https://github.com/whozdgt/Olink/releases), make it executable and
+run it. Or build it yourself:
+
 ```bash
 npm install
 scripts/build-appimage.sh
@@ -91,8 +95,23 @@ scripts/build-appimage.sh
 The script keeps your home path (and so your username) out of the binary.
 
 Runtime needs: WebKitGTK 4.1, GTK 3, libayatana-appindicator, GStreamer with
-the good/bad plugins, libnice and gst-libav (phone screen), wl-clipboard,
-libnotify, xdg-desktop-portal, fuse3 (`fusermount3`, for `~/Phone`).
+the good/bad plugins, libnice and gst-libav (phone screen), wl-clipboard and
+xclip, libnotify, xdg-desktop-portal, fuse3 (`fusermount3`, for `~/Phone`).
+
+An AppImage can't install these for you. Clipboard sharing needs both
+clipboard tools:
+
+```bash
+sudo apt install wl-clipboard xclip      # Debian, Ubuntu, Mint, Pop!_OS
+sudo dnf install wl-clipboard xclip      # Fedora
+sudo pacman -S wl-clipboard xclip        # Arch, CachyOS, Manjaro
+sudo zypper install wl-clipboard xclip   # openSUSE
+```
+
+GNOME, and KDE Plasma 6.5+ with most distributions' wl-clipboard, don't let
+apps watch the Wayland clipboard, so there Olink notices what you copy through
+xclip. If clipboard sharing can't work, Olink says what's missing in a
+notification.
 
 ### Firewall
 

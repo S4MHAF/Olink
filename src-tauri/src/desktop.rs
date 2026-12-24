@@ -3,14 +3,26 @@
 //! is a separate process (`--window`, see `ipc`): started when opened, gone
 //! when closed, so the web view's memory is only used while it's on screen.
 
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Wry};
 
-static STATUS_ITEM: OnceLock<MenuItem<Wry>> = OnceLock::new();
+struct TrayMenu {
+    status: MenuItem<Wry>,
+    open: MenuItem<Wry>,
+    send_files: MenuItem<Wry>,
+    send_folder: MenuItem<Wry>,
+    received: MenuItem<Wry>,
+    recent: Submenu<Wry>,
+    no_notifs: MenuItem<Wry>,
+    quit: MenuItem<Wry>,
+}
+
+static TRAY: OnceLock<TrayMenu> = OnceLock::new();
+static PHONE_CONNECTED: AtomicBool = AtomicBool::new(false);
 /// The window process's pid while it runs (0: none).
 static WINDOW_PID: AtomicU32 = AtomicU32::new(0);
 
@@ -70,29 +82,28 @@ pub fn quit() {
 /// How many phone notifications the tray's "Recent notifications" lists.
 const RECENT_MAX: usize = 6;
 
-static RECENT_MENU: OnceLock<Submenu<Wry>> = OnceLock::new();
 static RECENT: Mutex<Vec<String>> = Mutex::new(Vec::new());
 static APP: OnceLock<AppHandle> = OnceLock::new();
 
 /// Tray icon with the app's menu. On Linux the tray shows the menu on
 /// click (AppIndicator has no separate click for the icon itself).
 pub fn create_tray(app: &AppHandle) -> tauri::Result<()> {
+    use crate::i18n::t;
     let _ = APP.set(app.clone());
-    let status = MenuItem::with_id(app, "status", "Phone: not connected", false, None::<&str>)?;
-    let open = MenuItem::with_id(app, "open", "Open Olink", true, None::<&str>)?;
-    let send_files = MenuItem::with_id(app, "send_files", "Send files…", true, None::<&str>)?;
-    let send_folder = MenuItem::with_id(app, "send_folder", "Send folder…", true, None::<&str>)?;
-    let received = MenuItem::with_id(app, "received", "Open received files", true, None::<&str>)?;
-    let empty = MenuItem::with_id(app, "notif_none", "No notifications yet", false, None::<&str>)?;
-    let recent = Submenu::with_id_and_items(app, "recent", "Recent notifications", true, &[&empty])?;
-    let quit = MenuItem::with_id(app, "quit", "Quit Olink", true, None::<&str>)?;
+    let status = MenuItem::with_id(app, "status", t("tray.disconnected", &[]), false, None::<&str>)?;
+    let open = MenuItem::with_id(app, "open", t("tray.open", &[]), true, None::<&str>)?;
+    let send_files = MenuItem::with_id(app, "send_files", t("files.send", &[]), true, None::<&str>)?;
+    let send_folder = MenuItem::with_id(app, "send_folder", t("files.folder", &[]), true, None::<&str>)?;
+    let received = MenuItem::with_id(app, "received", t("tray.received", &[]), true, None::<&str>)?;
+    let empty = MenuItem::with_id(app, "notif_none", t("tray.no_notifs", &[]), false, None::<&str>)?;
+    let recent = Submenu::with_id_and_items(app, "recent", t("notif.title", &[]), true, &[&empty])?;
+    let quit = MenuItem::with_id(app, "quit", t("tray.quit", &[]), true, None::<&str>)?;
     let sep = || PredefinedMenuItem::separator(app);
     let menu = Menu::with_items(
         app,
         &[&status, &sep()?, &open, &sep()?, &send_files, &send_folder, &received, &sep()?, &recent, &sep()?, &quit],
     )?;
-    let _ = STATUS_ITEM.set(status);
-    let _ = RECENT_MENU.set(recent);
+    let _ = TRAY.set(TrayMenu { status, open, send_files, send_folder, received, recent, no_notifs: empty, quit });
     TrayIconBuilder::with_id("olink")
         .icon(tauri::image::Image::from_bytes(include_bytes!("../icons/tray.png"))?)
         .tooltip("Olink")
@@ -118,7 +129,7 @@ pub fn create_tray(app: &AppHandle) -> tauri::Result<()> {
 /// "Send files…" / "Send folder…" from the tray: the picker, then the phone.
 fn send_from_tray(app: AppHandle, folders: bool) {
     if !crate::events::connected() {
-        crate::util::desktop_notify("Olink", "Connect your phone first.");
+        crate::util::desktop_notify("Olink", &crate::i18n::t("error.connect_first", &[]));
         return;
     }
     tauri::async_runtime::spawn(async move {
@@ -136,7 +147,7 @@ fn send_from_tray(app: AppHandle, folders: bool) {
         match tauri::async_runtime::spawn_blocking(move || crate::scp::pcsend::send_paths(&paths)).await {
             Ok(Ok(_)) => crate::util::desktop_notify(
                 "Olink",
-                &format!("Sending {n} item{} to your phone…", if n == 1 { "" } else { "s" }),
+                &crate::i18n::t(if n == 1 { "tray.sending_one" } else { "tray.sending_other" }, &[("count", &n.to_string())]),
             ),
             Ok(Err(e)) => crate::util::desktop_notify("Olink", &e.to_string()),
             Err(e) => tracing::warn!("tray send: {e}"),
@@ -162,7 +173,7 @@ pub fn note_notification(app_name: &str, title: &str) {
     let app2 = app.clone();
     // Menus belong to GTK's main thread.
     let _ = app.run_on_main_thread(move || {
-        let Some(menu) = RECENT_MENU.get() else { return };
+        let Some(menu) = TRAY.get().map(|t| &t.recent) else { return };
         while let Ok(Some(_)) = menu.remove_at(0) {}
         for (i, text) in lines.iter().enumerate() {
             // Labels are plain text; "_" and "&" would be read as mnemonics.
@@ -172,9 +183,27 @@ pub fn note_notification(app_name: &str, title: &str) {
         }
     });
 }
-/// Keep the tray's status line current.
-pub fn set_status(text: &str) {
-    if let Some(item) = STATUS_ITEM.get() {
-        let _ = item.set_text(text);
-    }
+
+/// Phone link up or down. Refreshes the status line in the current language.
+pub fn set_phone_connected(on: bool) {
+    PHONE_CONNECTED.store(on, Ordering::SeqCst);
+    refresh_tray();
+}
+
+/// Rewrite the tray labels from the active catalog (language change, or status).
+pub fn refresh_tray() {
+    let Some(tray) = TRAY.get() else { return };
+    let status = if PHONE_CONNECTED.load(Ordering::SeqCst) {
+        crate::i18n::t("tray.connected", &[])
+    } else {
+        crate::i18n::t("tray.disconnected", &[])
+    };
+    let _ = tray.status.set_text(status);
+    let _ = tray.open.set_text(crate::i18n::t("tray.open", &[]));
+    let _ = tray.send_files.set_text(crate::i18n::t("files.send", &[]));
+    let _ = tray.send_folder.set_text(crate::i18n::t("files.folder", &[]));
+    let _ = tray.received.set_text(crate::i18n::t("tray.received", &[]));
+    let _ = tray.recent.set_text(crate::i18n::t("notif.title", &[]));
+    let _ = tray.no_notifs.set_text(crate::i18n::t("tray.no_notifs", &[]));
+    let _ = tray.quit.set_text(crate::i18n::t("tray.quit", &[]));
 }
