@@ -380,6 +380,11 @@ input[type="checkbox"] {
   transform: rotate(30deg);
 }
 
+.icon-btn--quit:hover {
+  color: var(--danger, #d64545);
+  transform: none;
+}
+
 /* ---- Panels: frosted cards ---- */
 
 .panel {

@@ -96,6 +96,10 @@ pub struct Settings {
     pub scroll_mode: ScrollMode,
     /// Show phone notifications as desktop pop-ups.
     pub desktop_notifications: bool,
+    /// Only phone notifications from these apps get through (label as the
+    /// phone shows it, e.g. "WhatsApp", or package, e.g. "com.whatsapp";
+    /// case ignored). Empty: every app.
+    pub notification_apps: Vec<String>,
     /// Sync the clipboard both ways. Password-manager copies are never sent
     /// to the phone, whatever this says.
     pub share_clipboard: bool,
@@ -108,7 +112,7 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { cast_quality: CastQuality::default(), scroll_mode: ScrollMode::default(), desktop_notifications: true, share_clipboard: true, start_on_login: true, theme: Theme::System, pc_name: PcName::default() }
+        Self { cast_quality: CastQuality::default(), scroll_mode: ScrollMode::default(), desktop_notifications: true, notification_apps: Vec::new(), share_clipboard: true, start_on_login: true, theme: Theme::System, pc_name: PcName::default() }
     }
 }
 
@@ -160,6 +164,19 @@ pub fn pc_id() -> &'static str {
     &ID
 }
 
+/// Whether a phone notification from this app (label and package) passes
+/// the user's app list.
+pub fn notification_allowed(label: &str, pkg: &str) -> bool {
+    get().allows_notification(label, pkg)
+}
+
+impl Settings {
+    fn allows_notification(&self, label: &str, pkg: &str) -> bool {
+        let mut list = self.notification_apps.iter().map(|a| a.trim()).filter(|a| !a.is_empty()).peekable();
+        list.peek().is_none() || list.any(|a| a.eq_ignore_ascii_case(label.trim()) || a.eq_ignore_ascii_case(pkg.trim()))
+    }
+}
+
 /// Replace the settings and save them (write a temp file, then rename).
 pub fn set(s: Settings) -> anyhow::Result<()> {
     let bytes = serde_json::to_vec_pretty(&s)?;
@@ -183,6 +200,16 @@ mod tests {
         let s: Settings = serde_json::from_str(r#"{"scroll_mode":"scroll"}"#).unwrap();
         assert_eq!(s, Settings { scroll_mode: ScrollMode::Scroll, ..Settings::default() });
         assert!(serde_json::from_str::<Settings>(r#"{"cast_quality":"/etc/passwd"}"#).is_err());
+    }
+
+    #[test]
+    fn notification_app_list_matches_label_or_package() {
+        let s: Settings = serde_json::from_str(r#"{"notification_apps":["WhatsApp","com.instagram.android"]}"#).unwrap();
+        assert!(s.allows_notification("whatsapp", "com.whatsapp"));
+        assert!(s.allows_notification("Instagram", "com.instagram.android"));
+        assert!(!s.allows_notification("Some Shop", "com.example.shop"));
+        assert!(!s.allows_notification("True Battery Health", ""));
+        assert!(Settings::default().allows_notification("Anything", "any.pkg"));
     }
 
     #[test]

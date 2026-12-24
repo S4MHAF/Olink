@@ -24,6 +24,7 @@ mod protocol;
 mod scp;
 mod settings;
 mod status;
+mod transfer_notify;
 mod util;
 
 fn main() {
@@ -223,6 +224,7 @@ fn main() {
                     events::Event::Connected { .. } => desktop::set_status("Phone: connected"),
                     events::Event::Disconnected => desktop::set_status("Phone: not connected"),
                     events::Event::Notification { app, title, .. } => desktop::note_notification(app, title),
+                    events::Event::Transfer { .. } => transfer_notify::on_event(&ev),
                     _ => {}
                 }
                 status::on_event(&ev);
@@ -347,6 +349,7 @@ fn run_window() {
             commands::phone_list,
             commands::phone_open,
             commands::phone_prefetch,
+            commands::quit_app,
         ])
         .run(tauri::generate_context!())
         .expect("error while running the window");

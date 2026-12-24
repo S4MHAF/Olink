@@ -108,17 +108,68 @@ pub fn release_memory() {
 /// with the desktop-notifications setting (or OPLUS_NOTIFY=0). The body is
 /// escaped: servers render it as markup, and phone text is untrusted.
 pub fn desktop_notify(summary: &str, body: &str) {
-    let on = match std::env::var("OPLUS_NOTIFY") {
+    notify_send(&[], summary, body);
+}
+
+/// Tell the user that clipboard text went to the phone (`sent`) or came from
+/// it. The text itself isn't shown: it may be a password or a login code.
+/// Short-lived (not kept in the notification history); Sela Island shows it
+/// as one line, also during Do Not Disturb.
+pub fn notify_clipboard(sent: bool, phone: &str) {
+    let (summary, body) = clipboard_message(sent, phone);
+    notify_send(&["--transient", "--hint=boolean:x-sela-compact:true", "--hint=boolean:x-sela-dnd-bypass:true"], &summary, body);
+}
+
+fn clipboard_message(sent: bool, phone: &str) -> (String, &'static str) {
+    // The phone chose its name: one line, no control characters.
+    let name: String = phone.chars().filter(|c| !c.is_control()).take(40).collect();
+    let name = if name.trim().is_empty() { "your phone" } else { name.trim() };
+    if sent {
+        (format!("Clipboard sent to {name}"), "Ready to paste on your phone")
+    } else {
+        (format!("Clipboard received from {name}"), "Ready to paste on this computer")
+    }
+}
+
+fn notifications_on() -> bool {
+    match std::env::var("OPLUS_NOTIFY") {
         Ok(v) => v != "0",
         Err(_) => crate::settings::get().desktop_notifications,
-    };
-    if !on {
+    }
+}
+
+/// A notification that later calls update in place: pass the id this
+/// returned (`replace`) to change it. Waits for `notify-send`, so call it
+/// off the async runtime. `None` when notifications are off or it failed.
+pub fn notify_replace(replace: Option<u32>, hints: &[String], summary: &str, body: &str) -> Option<u32> {
+    if !notifications_on() {
+        return None;
+    }
+    let body = body.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+    let mut cmd = std::process::Command::new("notify-send");
+    cmd.args(["--app-name=Olink", "--icon=olink", "--print-id"]).args(hints);
+    if let Some(id) = replace {
+        cmd.arg(format!("--replace-id={id}"));
+    }
+    let out = cmd
+        .args(["--", summary, &body])
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output()
+        .ok()?;
+    String::from_utf8_lossy(&out.stdout).trim().parse().ok()
+}
+
+fn notify_send(extra: &[&str], summary: &str, body: &str) {
+    if !notifications_on() {
         return;
     }
     let body = body.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
     // Arguments go straight to the program (no shell).
     let _ = std::process::Command::new("notify-send")
-        .args(["--app-name=Olink", "--icon=olink", "--", summary, &body])
+        .args(["--app-name=Olink", "--icon=olink"])
+        .args(extra)
+        .args(["--", summary, &body])
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
@@ -129,6 +180,13 @@ pub fn desktop_notify(summary: &str, body: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clipboard_messages() {
+        assert_eq!(clipboard_message(true, "Find X9").0, "Clipboard sent to Find X9");
+        assert_eq!(clipboard_message(false, "Find\n X9 ").0, "Clipboard received from Find X9");
+        assert_eq!(clipboard_message(false, " ").0, "Clipboard received from your phone");
+    }
 
     #[test]
     fn escapes_terminal_sequences() {

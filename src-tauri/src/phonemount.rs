@@ -493,6 +493,10 @@ fn read_at(path: &std::path::Path, offset: i64, size: u32, reply: ReplyData) {
 /// while the phone's file channel is up (see `scp::phonefiles::register`).
 pub struct AutoMount(std::process::Child);
 
+/// The pid of the newest automatic mount. A replaced connection's mount
+/// closing late mustn't unmount the folder its successor has mounted.
+static CURRENT_AUTO: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
 pub fn start_auto() -> Option<AutoMount> {
     let mp = default_mountpoint();
     // A mount left behind by a crash answers nothing ("transport endpoint not connected").
@@ -503,6 +507,7 @@ pub fn start_auto() -> Option<AutoMount> {
     match cmd.spawn() {
         Ok(c) => {
             println!("  ★ phone storage mounted at {}", mp.display());
+            CURRENT_AUTO.store(c.id(), std::sync::atomic::Ordering::SeqCst);
             Some(AutoMount(c))
         }
         Err(e) => {
@@ -514,8 +519,11 @@ pub fn start_auto() -> Option<AutoMount> {
 
 impl Drop for AutoMount {
     fn drop(&mut self) {
-        let mp = default_mountpoint();
-        let _ = std::process::Command::new("fusermount3").arg("-u").arg("-z").arg(&mp).stderr(std::process::Stdio::null()).status();
+        let current = CURRENT_AUTO.compare_exchange(self.0.id(), 0, std::sync::atomic::Ordering::SeqCst, std::sync::atomic::Ordering::SeqCst).is_ok();
+        if current {
+            let mp = default_mountpoint();
+            let _ = std::process::Command::new("fusermount3").arg("-u").arg("-z").arg(&mp).stderr(std::process::Stdio::null()).status();
+        }
         let _ = self.0.kill();
         let _ = self.0.wait();
         println!("  ★ phone storage unmounted");

@@ -58,6 +58,15 @@ pub fn close_window() {
     }
 }
 
+/// Quit Olink entirely (tray "Quit Olink" or the window's Quit button):
+/// the phone link, the tray and the window all stop.
+pub fn quit() {
+    match APP.get() {
+        Some(app) => app.exit(0),
+        None => std::process::exit(0),
+    }
+}
+
 /// How many phone notifications the tray's "Recent notifications" lists.
 const RECENT_MAX: usize = 6;
 
@@ -99,7 +108,7 @@ pub fn create_tray(app: &AppHandle) -> tauri::Result<()> {
                 }
             }
             id if id.starts_with("notif_") => open_window(),
-            "quit" => app.exit(0),
+            "quit" => self::quit(),
             _ => {}
         })
         .build(app)?;

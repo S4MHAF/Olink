@@ -378,6 +378,7 @@ function readSettingsForm() {
     cast_quality: f.cast_quality.value,
     scroll_mode: f.scroll_mode.value,
     desktop_notifications: f.desktop_notifications.checked,
+    notification_apps: f.notification_apps.value.split("\n").map((a) => a.trim()).filter(Boolean),
     share_clipboard: f.share_clipboard.checked,
     start_on_login: f.start_on_login.checked,
     theme: f.theme.value || "system",
@@ -390,6 +391,7 @@ function fillSettingsForm(s) {
   f.cast_quality.value = s.cast_quality;
   f.scroll_mode.value = s.scroll_mode;
   f.desktop_notifications.checked = !!s.desktop_notifications;
+  f.notification_apps.value = (s.notification_apps || []).join("\n");
   f.share_clipboard.checked = !!s.share_clipboard;
   f.start_on_login.checked = !!s.start_on_login;
   f.theme.value = s.theme || "system";
@@ -401,6 +403,17 @@ $("open-settings").addEventListener("click", async () => {
   try {
     fillSettingsForm(await invoke("get_settings"));
     $("settings").showModal();
+  } catch (e) {
+    fail(e);
+  }
+});
+
+// Quit: stops Olink completely (phone link, tray and this window).
+$("quit").addEventListener("click", () => $("quit-ask").showModal());
+$("quit-ask").addEventListener("close", async () => {
+  if ($("quit-ask").returnValue !== "quit") return;
+  try {
+    await invoke("quit_app");
   } catch (e) {
     fail(e);
   }
@@ -597,7 +610,7 @@ function setupDrop() {
 
 // ---- Demo (browser preview only) ---------------------------------------------------------
 
-let demoSettings = { cast_quality: "balanced", scroll_mode: "swipe", desktop_notifications: true, share_clipboard: true, start_on_login: true, theme: "system", pc_name: "", computer_name: "my-computer" };
+let demoSettings = { cast_quality: "balanced", scroll_mode: "swipe", desktop_notifications: true, notification_apps: [], share_clipboard: true, start_on_login: true, theme: "system", pc_name: "", computer_name: "my-computer" };
 function demo(cmd, args) {
   if (cmd === "get_settings") return demoSettings;
   if (cmd === "set_settings") { demoSettings = args.settings; return null; }

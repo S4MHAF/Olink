@@ -232,6 +232,14 @@ async fn handle(cmd: &str, args: &Value) -> Result<Value, String> {
             crate::scp::pcsend::cancel(args["id"].as_str().unwrap_or_default()).map_err(s)?;
             Ok(Value::Null)
         }
+        "quit" => {
+            // Answer first, then exit, so the window isn't left waiting.
+            tauri::async_runtime::spawn(async {
+                tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+                crate::desktop::quit();
+            });
+            Ok(Value::Null)
+        }
         other => Err(format!("unknown request {other:?}")),
     }
 }

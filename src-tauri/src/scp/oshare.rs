@@ -314,10 +314,8 @@ async fn receive_session(info: &OshareInfo, ip: &str, port: u16) -> anyhow::Resu
                     TaskName::Status,
                     json!({"taskId": offer.task_id, "type": if ok { 1 } else { 2 }}),
                 );
-                if ok && !saved_names.is_empty() && !crate::desktop::window_open() {
-                    let what = if saved_names.len() == 1 { saved_names[0].clone() } else { format!("{} files", saved_names.len()) };
-                    crate::util::desktop_notify("Received from your phone", &format!("{what}, saved in Downloads/Olink"));
-                }
+                // The desktop notification ("Received from …") comes from
+                // this Done event, replacing the transfer's progress one.
                 let (state, files) = if ok { (crate::events::TransferState::Done, saved_names) } else { (crate::events::TransferState::Failed, offered) };
                 crate::events::emit(transfer(state, files, got));
                 ws.send(Message::Text(status.encode().into())).await?;

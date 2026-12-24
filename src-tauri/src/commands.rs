@@ -265,6 +265,12 @@ pub async fn start_cast(app: Option<String>) -> Result<(), String> {
     call("start_cast", json!({ "app": app })).await.map(|_| ())
 }
 
+/// Quit Olink completely (the background process too, not just this window).
+#[tauri::command]
+pub async fn quit_app() -> Result<(), String> {
+    call("quit", Value::Null).await.map(|_| ())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

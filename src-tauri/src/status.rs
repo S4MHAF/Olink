@@ -62,7 +62,7 @@ pub fn current() -> String {
 }
 
 /// The paired phone's name, from the newest pairing record.
-fn phone_name() -> String {
+pub fn phone_name() -> String {
     let dir = std::env::var_os("XDG_DATA_HOME")
         .map(std::path::PathBuf::from)
         .filter(|p| p.is_absolute())

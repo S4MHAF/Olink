@@ -167,9 +167,17 @@ pub async fn run(args: &[String]) -> anyhow::Result<()> {
                             // user says this is the phone they're pairing.
                             // A phone the user allowed before (same id, name and model as
                             // the saved pairing) reconnects without being asked again.
-                            let known = !crate::events::connected() && is_known_phone(&p);
+                            let known = is_known_phone(&p);
                             if known {
                                 println!("  ✓ {:?} was allowed before; letting it back in", p.peer_sync.device_name);
+                                // The phone reconnecting while we still hold a data channel
+                                // means that one is dead (the phone changed Wi-Fi or IP and
+                                // the kernel hasn't noticed yet): drop it so the new one
+                                // isn't refused.
+                                if crate::events::connected() {
+                                    println!("    closing the old data channel; the phone has reconnected");
+                                    replace_data_channel();
+                                }
                             }
                             if !known && !crate::approval::ask_pairing(&p.peer_sync.device_name, &p.peer_sync.model_id, peer.ip()).await {
                                 println!("  ✗ pairing with {:?} ({peer}) not allowed", p.peer_sync.device_name);
@@ -241,7 +249,7 @@ pub async fn run(args: &[String]) -> anyhow::Result<()> {
                         let mut cast_tx = std::env::var_os("OPLUS_CAST").is_some().then_some(cast_tx);
                         let cast_mirror_tx = cast_tx.clone();
                         // Reports Connected/Disconnected to the app for this data channel.
-                        let mut conn = ConnGuard { peer: peer.ip().to_string(), up: false };
+                        let mut conn = ConnGuard::new(peer.ip().to_string());
                         let cast_auto = std::env::var("OPLUS_CAST").map_or(false, |v| v != "manual");
                         let cast_auth = std::sync::Arc::new(crate::scp::odmf::AuthInfo::generate());
                         let mut authed = false;
@@ -253,8 +261,10 @@ pub async fn run(args: &[String]) -> anyhow::Result<()> {
                         let mut phone_id: [u8; 6] = [0; 6];
                         let mut out = OutClip::default();
                         let mut win = WinChan::default();
+                        let mut replaced = REPLACE.subscribe();
                         loop {
                             let deadline = out.deadline;
+                            let confirm_by = out.confirm_by;
                             tokio::select! {
                                 r = async {
                                     // Strangers get 30 s to authenticate; once the phone has,
@@ -301,9 +311,10 @@ pub async fn run(args: &[String]) -> anyhow::Result<()> {
                                             return;
                                         }
                                         authed = true;
+                                        // Only a replacement asked for from now on closes us.
+                                        replaced.borrow_and_update();
                                         println!("     AUTH_CONFIRM received — data channel authenticated");
-                                        conn.up = true;
-                                        crate::events::emit(crate::events::Event::Connected { peer: conn.peer.clone() });
+                                        conn.set_up();
                                         // The app's "Start screen cast" button goes through the same path.
                                         *CAST_REQ.lock().unwrap() = cast_mirror_tx.clone();
                                         // Ask System UI to forward new notifications to us.
@@ -436,8 +447,13 @@ pub async fn run(args: &[String]) -> anyhow::Result<()> {
                                             if sid >= 32 && sid < 1024 && ctrl == 0 {
                                                 if let Some(c) = cipher.as_ref() {
                                                     let st = svc.entry(sid).or_insert_with(|| crate::scp::icdf::SessionState::new(c.fresh()));
-                                                    if let Err(e) = handle_service_frame(&mut s, sid, st, body, peer.ip()).await {
-                                                        println!("  ! session {sid}: {e:#}");
+                                                    match handle_service_frame(&mut s, sid, st, body, peer.ip()).await {
+                                                        Ok(answers) => {
+                                                            for (stream, ok) in answers {
+                                                                out.answered(sid, stream, ok);
+                                                            }
+                                                        }
+                                                        Err(e) => println!("  ! session {sid}: {e:#}"),
                                                     }
                                                 }
                                             }
@@ -553,6 +569,7 @@ pub async fn run(args: &[String]) -> anyhow::Result<()> {
                                 Some(text) = clip_rx.recv() => {
                                     println!("  ★ desktop clipboard changed ({} chars) → sending to phone", text.chars().count());
                                     out.pending = Some(text);
+                                    out.retried = false;
                                     out.deadline = Some(tokio::time::Instant::now() + std::time::Duration::from_millis(1500));
                                     if let Some(c) = cipher.as_mut() {
                                         let relay = crate::scp::pcclip::clipboard_init_relay(crate::settings::pc_id());
@@ -562,6 +579,18 @@ pub async fn run(args: &[String]) -> anyhow::Result<()> {
                                             println!("  ! publish Init: {e:#}");
                                         } else {
                                             println!("  → published clipboard Init relay");
+                                        }
+                                    }
+                                }
+                                Ok(()) = replaced.changed(), if authed => {
+                                    println!("[{:>7.3}s] :{port} {peer} replaced by the phone's new connection; closing", t0().elapsed().as_secs_f32());
+                                    return;
+                                }
+                                _ = async { tokio::time::sleep_until(confirm_by.unwrap()).await }, if confirm_by.is_some() => {
+                                    if let Some(old) = out.unanswered() {
+                                        svc.remove(&old);
+                                        if let Some(c) = cipher.as_ref() {
+                                            if let Err(e) = out.advance(&mut s, c, &mut svc).await { println!("  ! pc→phone: {e:#}"); }
                                         }
                                     }
                                 }
@@ -712,14 +741,16 @@ async fn answer_auth(s: &mut (impl tokio::io::AsyncWrite + Unpin), m: &[u8]) -> 
 
 /// One frame on a service data session (e.g. clipboard channel 104):
 /// ACK it, decrypt, reassemble ICDF frames and answer `copyToClip`.
+/// Returns the phone's answers to our own calls: (stream, succeeded).
 async fn handle_service_frame(
     s: &mut (impl tokio::io::AsyncWrite + Unpin),
     sid: u16,
     st: &mut crate::scp::icdf::SessionState,
     body: &[u8],
     peer: std::net::IpAddr,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<Vec<(u16, bool)>> {
     use crate::scp::{epi, icdf};
+    let mut answers = vec![];
     anyhow::ensure!(body.len() >= 3, "short service frame");
     let tl_seq = u16::from_be_bytes([body[0], body[1]]);
     let flags = body[2];
@@ -794,7 +825,12 @@ async fn handle_service_frame(
                             }
                             crate::scp::pcclip::note_clip(&text);
                             match icdf::set_desktop_clipboard(&text) {
-                                Ok(()) => println!("  ★ copied to the Linux clipboard"),
+                                Ok(()) => {
+                                    println!("  ★ copied to the Linux clipboard");
+                                    if !text.is_empty() {
+                                        crate::util::notify_clipboard(false, &crate::status::phone_name());
+                                    }
+                                }
                                 Err(e) => println!("  ! could not set clipboard: {e}"),
                             }
                         }
@@ -819,12 +855,16 @@ async fn handle_service_frame(
                         epi::write_msg(s, &c).await?;
                         println!("  → ICDF Result + close on stream {stream}");
                     }
+                    // u8 status (0 = OK) ‖ u32 trailerCount
+                    icdf::Event::Other { stream, cmd: icdf::CMD_CLOSE_TO_CLIENT, body } => {
+                        answers.push((stream, body.first() == Some(&0)));
+                    }
                     _ => {}
                 }
             }
         }
     }
-    Ok(())
+    Ok(answers)
 }
 
 /// The connected phone's cast trigger, for the app's "Start screen cast".
@@ -845,15 +885,42 @@ pub fn request_cast(app: Option<String>) -> anyhow::Result<()> {
     tx.send(ev).map_err(|_| anyhow::anyhow!("phone connection closed"))
 }
 
-/// Emits Disconnected when an authenticated data channel goes away.
+/// Bumped when the paired phone opens a new connection: every authenticated
+/// data channel then closes, because the phone has given up on it.
+static REPLACE: std::sync::LazyLock<tokio::sync::watch::Sender<u64>> =
+    std::sync::LazyLock::new(|| tokio::sync::watch::Sender::new(0));
+
+fn replace_data_channel() {
+    REPLACE.send_modify(|n| *n += 1);
+}
+
+/// The newest data channel to come up (each one takes the next number).
+static NEWEST_CONN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Emits Disconnected when an authenticated data channel goes away, unless a
+/// newer one has come up since (a replaced channel closing late mustn't mark
+/// the phone's new connection as gone).
 struct ConnGuard {
     peer: String,
     up: bool,
+    id: u64,
+}
+
+impl ConnGuard {
+    fn new(peer: String) -> Self {
+        ConnGuard { peer, up: false, id: 0 }
+    }
+
+    fn set_up(&mut self) {
+        self.up = true;
+        self.id = NEWEST_CONN.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+        crate::events::emit(crate::events::Event::Connected { peer: self.peer.clone() });
+    }
 }
 
 impl Drop for ConnGuard {
     fn drop(&mut self) {
-        if self.up {
+        if self.up && NEWEST_CONN.load(std::sync::atomic::Ordering::SeqCst) == self.id {
             crate::events::emit(crate::events::Event::Disconnected);
         }
     }
@@ -1045,8 +1112,12 @@ async fn handle_databus(
                 }
             });
         }
-        show_desktop_notification(&app, &title, &body);
-        crate::events::emit(crate::events::Event::Notification { app, title, text: body });
+        if crate::settings::notification_allowed(&app, &pkg) {
+            show_desktop_notification(&app, &title, &body);
+            crate::events::emit(crate::events::Event::Notification { app, title, text: body });
+        } else {
+            println!("    (not in the notification app list; not shown)");
+        }
     }
     if let Some((level, charging)) = parse_battery(&text) {
         println!("  ★ phone battery {level}%{}", if charging { " (charging)" } else { "" });
@@ -1191,9 +1262,54 @@ struct OutClip {
     accepted: bool,
     configured: bool,
     stream: u16,
+    /// Sent on `stream`, not answered by the phone yet.
+    sent: Option<String>,
+    confirm_by: Option<tokio::time::Instant>,
+    /// `sent` was already sent again on a new session.
+    retried: bool,
 }
 
+/// How long the phone gets to answer a clipboard transfer (it takes < 0.5 s).
+const CLIP_ANSWER_WITHIN: std::time::Duration = std::time::Duration::from_secs(4);
+
 impl OutClip {
+    /// The phone answered call `stream` on session `sid`.
+    fn answered(&mut self, sid: u16, stream: u16, ok: bool) {
+        if self.session != Some(sid) || self.stream != stream || self.sent.take().is_none() {
+            return;
+        }
+        self.confirm_by = None;
+        if ok {
+            println!("  ★ phone confirmed the clipboard (session {sid} stream {stream})");
+            crate::util::notify_clipboard(true, &crate::status::phone_name());
+        } else {
+            println!("  ! phone refused the clipboard (session {sid} stream {stream})");
+        }
+    }
+
+    /// No answer in time. The phone sometimes drops our session without
+    /// telling us, and then ignores everything sent on it: forget the session
+    /// (returned, if any) and queue the text once more for a new one.
+    fn unanswered(&mut self) -> Option<u16> {
+        self.confirm_by = None;
+        let text = self.sent.take()?;
+        let old = self.session.take();
+        self.accepted = false;
+        self.configured = false;
+        self.stream = 0;
+        self.phone_provider = None; // ask again, in case it changed
+        if self.pending.is_none() {
+            if self.retried {
+                println!("  ! phone didn't answer the clipboard again; giving up on it");
+                return old;
+            }
+            self.retried = true;
+            self.pending = Some(text);
+        }
+        println!("  ! phone didn't answer the clipboard; trying a new session");
+        old
+    }
+
     /// Move the transfer forward as far as currently possible.
     async fn advance(
         &mut self,
@@ -1239,7 +1355,8 @@ impl OutClip {
             epi::write_msg(s, &f).await?;
         }
         println!("  ★ sent clipboard to phone on session {sid} stream {stream} ({} chars)", text.chars().count());
-        self.pending = None;
+        self.sent = self.pending.take();
+        self.confirm_by = Some(tokio::time::Instant::now() + CLIP_ANSWER_WITHIN);
         Ok(())
     }
 }
@@ -1322,4 +1439,27 @@ fn save_pairing(p: &crate::scp::server::Paired) -> anyhow::Result<std::path::Pat
     f.sync_all()?;
     std::fs::rename(&tmp, &path)?;
     Ok(path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unanswered_clipboard_is_sent_once_more() {
+        let sent = || OutClip { session: Some(700), accepted: true, configured: true, stream: 2, sent: Some("a".into()), ..Default::default() };
+        let mut o = sent();
+        o.answered(700, 1, true); // an older call: still waiting for ours
+        assert!(o.sent.is_some());
+        assert_eq!(o.unanswered(), Some(700));
+        assert_eq!((o.pending.as_deref(), o.session, o.accepted), (Some("a"), None, false));
+        // Second time without an answer: give up.
+        let mut o = OutClip { retried: true, ..sent() };
+        o.unanswered();
+        assert!(o.pending.is_none() && o.sent.is_none());
+        // Something newer was copied meanwhile: that one goes instead.
+        let mut o = OutClip { pending: Some("b".into()), ..sent() };
+        o.unanswered();
+        assert_eq!(o.pending.as_deref(), Some("b"));
+    }
 }

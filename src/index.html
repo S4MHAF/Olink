@@ -27,6 +27,11 @@
               <path fill="currentColor" d="M19.4 13a7.5 7.5 0 0 0 0-2l2.1-1.6-2-3.5-2.5 1a7.6 7.6 0 0 0-1.7-1L14.9 3h-4l-.4 2.9a7.6 7.6 0 0 0-1.7 1l-2.5-1-2 3.5L6.4 11a7.5 7.5 0 0 0 0 2l-2.1 1.6 2 3.5 2.5-1a7.6 7.6 0 0 0 1.7 1l.4 2.9h4l.4-2.9a7.6 7.6 0 0 0 1.7-1l2.5 1 2-3.5L19.4 13ZM12.9 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7Z"/>
             </svg>
           </button>
+          <button id="quit" class="icon-btn icon-btn--quit" title="Quit Olink" aria-label="Quit Olink">
+            <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+              <path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M12 3v8M7.1 6.3a7.5 7.5 0 1 0 9.8 0"/>
+            </svg>
+          </button>
         </div>
       </header>
 
@@ -166,18 +171,35 @@
         <fieldset class="field">
           <legend class="field__label">Notifications and clipboard</legend>
           <label class="choice"><input type="checkbox" name="desktop_notifications" /> <span>Show phone notifications as desktop pop-ups</span></label>
+          <label class="field__label" for="notification-apps">Only show notifications from these apps</label>
+          <textarea id="notification-apps" class="text-input" name="notification_apps" rows="5" spellcheck="false" aria-describedby="notification-apps-hint"></textarea>
+          <p id="notification-apps-hint" class="panel__hint">One app per line, as the phone names it (WhatsApp) or by package (com.whatsapp). Leave empty to show every app.</p>
           <label class="choice"><input type="checkbox" name="share_clipboard" /> <span>Share the clipboard with the phone (passwords from password managers are never sent)</span></label>
         </fieldset>
 
         <fieldset class="field">
           <legend class="field__label">Running in the background</legend>
           <label class="choice"><input type="checkbox" name="start_on_login" /> <span>Start Olink in the tray when I log in</span></label>
-          <p class="panel__hint">Closing this window keeps Olink running in the tray, so your phone can still connect. Quit it from the tray icon.</p>
+          <p class="panel__hint">Closing this window keeps Olink running in the tray, so your phone can still connect. To stop it completely, use the Quit button at the top of this window or Quit Olink in the tray.</p>
         </fieldset>
 
         <p class="panel__hint">Changes are saved right away. Screen quality applies the next time you show the phone screen.</p>
         <div class="dialog__actions">
           <button class="btn btn--primary" value="close">Done</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="quit-ask" class="dialog" aria-labelledby="quit-ask-title">
+      <form method="dialog" class="dialog__body">
+        <h2 id="quit-ask-title" class="dialog__title">Quit Olink?</h2>
+        <p class="panel__hint">
+          Olink stops completely, including the tray icon. Your phone can't reach this computer
+          until you open Olink again.
+        </p>
+        <div class="dialog__actions">
+          <button class="btn" value="cancel">Cancel</button>
+          <button id="quit-confirm" class="btn btn--primary" value="quit">Quit</button>
         </div>
       </form>
     </dialog>
