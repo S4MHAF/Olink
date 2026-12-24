@@ -11,6 +11,37 @@
   <a href="https://github.com/whozdgt/Olink/actions/workflows/build.yml"><img src="https://github.com/whozdgt/Olink/actions/workflows/build.yml/badge.svg" alt="Build"></a>
 </p>
 
+> [!NOTE]
+> **This is an unofficial fork of [whozdgt/Olink](https://github.com/whozdgt/Olink).**
+> Olink itself, including the protocol work, pairing, clipboard, file transfer
+> and phone screen, was made by [whozdgt](https://github.com/whozdgt) and its
+> contributors. For the original app, its releases and support, go there.
+> This fork is not affiliated with or endorsed by whozdgt or OPPO.
+
+<p align="center">
+  <a href="docs/demo/olink-demo.mp4"><img src="docs/demo/poster.png" width="80%" alt="Demo video: files and clipboard between Linux and an OPPO phone"></a><br>
+  <sub>Click the picture for the demo video (37 s, with sound).</sub>
+</p>
+
+## What this fork changes
+
+Based on Olink 0.1.1, so upstream changes from 0.1.2 on are not merged yet.
+
+- **Phone storage**: browse, open, rename, move and delete the phone's files,
+  in the window, with `olink files …`, or as a folder at `~/Phone`.
+- **O-link Pad** ([android/](android/README.md)): clipboard sync between the
+  phone and an Android tablet.
+- **Transfer notifications** with a live progress bar, and a short
+  notification when the clipboard is sent or received.
+- **Notification filter**: choose which phone apps show up on the desktop.
+- **Quit** button in the window, a new icon and a glass theme.
+
+The top bar in the video, where files are dropped to send them, is a separate
+desktop shell and is **not part of this repository**. Without it, use
+**Send files…** or drop files on the Olink window.
+
+## About Olink
+
 **Your OPPO, OnePlus or realme phone on Linux.** Olink speaks the phone's own
 PC-connection protocol ("O+ Connect" / Device connect → PC in ColorOS), so the
 phone connects **directly to Linux** over Wi-Fi: no OPPO PC app, no cloud, no
@@ -47,7 +78,7 @@ Hyprland.
 ### Arch / CachyOS
 
 ```bash
-git clone https://github.com/whozdgt/Olink && cd Olink/packaging/arch
+git clone https://github.com/S4MHAF/Olink && cd Olink/packaging/arch
 makepkg -si
 ```
 
