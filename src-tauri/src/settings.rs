@@ -82,6 +82,77 @@ pub enum Theme {
     Classic,
 }
 
+/// The sidebar's drawing of the phone (`SHAPES` in `src/phones.js`).
+/// Auto: from the phone's name.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub enum PhoneModel {
+    #[default]
+    #[serde(rename = "auto")]
+    Auto,
+    #[serde(rename = "find_x10_pro_max")]
+    FindX10ProMax,
+    #[serde(rename = "find_x10")]
+    FindX10,
+    #[serde(rename = "find_x9_ultra")]
+    FindX9Ultra,
+    #[serde(rename = "find_x9")]
+    FindX9,
+    #[serde(rename = "find_x8")]
+    FindX8,
+    #[serde(rename = "find_n")]
+    FindN,
+    #[serde(rename = "reno_16")]
+    Reno16,
+    #[serde(rename = "reno_15")]
+    Reno15,
+    #[serde(rename = "reno_12")]
+    Reno12,
+    #[serde(rename = "reno_11")]
+    Reno11,
+    #[serde(rename = "oppo_a")]
+    OppoA,
+    #[serde(rename = "oneplus_15")]
+    Oneplus15,
+    #[serde(rename = "oneplus_13")]
+    Oneplus13,
+    #[serde(rename = "oneplus_nord")]
+    OneplusNord,
+    #[serde(rename = "realme_gt_8")]
+    RealmeGt8,
+    #[serde(rename = "realme_gt_7")]
+    RealmeGt7,
+    #[serde(rename = "realme")]
+    Realme,
+    #[serde(rename = "plain")]
+    Plain,
+}
+
+/// The drawing's colour (`COLORS` in `src/phones.js`). Auto: the model's own.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub enum PhoneColor {
+    #[default]
+    #[serde(rename = "auto")]
+    Auto,
+    #[serde(rename = "grey")]
+    Grey,
+    #[serde(rename = "black")]
+    Black,
+    #[serde(rename = "white")]
+    White,
+    #[serde(rename = "blue")]
+    Blue,
+    #[serde(rename = "green")]
+    Green,
+    #[serde(rename = "purple")]
+    Purple,
+    #[serde(rename = "pink")]
+    Pink,
+    #[serde(rename = "gold")]
+    Gold,
+    #[serde(rename = "orange")]
+    Orange,
+}
+
 /// The name the phone shows for this PC. Empty = this computer's name.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(try_from = "String", into = "String")]
@@ -130,6 +201,8 @@ pub struct Settings {
     /// Start (in the tray) when the user logs in.
     pub start_on_login: bool,
     pub theme: Theme,
+    pub phone_model: PhoneModel,
+    pub phone_color: PhoneColor,
     /// What the phone calls this PC (empty: the computer's name).
     pub pc_name: PcName,
     /// Display language. Missing from an older `settings.json` means System.
@@ -140,7 +213,7 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { cast_quality: CastQuality::default(), scroll_mode: ScrollMode::default(), desktop_notifications: true, notification_apps: Vec::new(), share_clipboard: true, start_on_login: true, theme: Theme::System, pc_name: PcName::default(), language: Language::System, setup_done: false }
+        Self { cast_quality: CastQuality::default(), scroll_mode: ScrollMode::default(), desktop_notifications: true, notification_apps: Vec::new(), share_clipboard: true, start_on_login: true, theme: Theme::System, phone_model: PhoneModel::Auto, phone_color: PhoneColor::Auto, pc_name: PcName::default(), language: Language::System, setup_done: false }
     }
 }
 
@@ -151,6 +224,11 @@ fn path() -> PathBuf {
         .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
         .unwrap_or_else(|| PathBuf::from("."));
     base.join("olink").join("settings.json")
+}
+
+/// Olink's copy of the user's photo of the phone (see `phonephoto`).
+pub fn photo_path() -> PathBuf {
+    path().with_file_name("phone-photo")
 }
 
 static CURRENT: LazyLock<RwLock<Settings>> = LazyLock::new(|| {
@@ -242,6 +320,22 @@ mod tests {
         let s: Settings = serde_json::from_str(r#"{"scroll_mode":"scroll"}"#).unwrap();
         assert_eq!(s, Settings { scroll_mode: ScrollMode::Scroll, ..Settings::default() });
         assert!(serde_json::from_str::<Settings>(r#"{"cast_quality":"/etc/passwd"}"#).is_err());
+    }
+
+    #[test]
+    fn phone_picture_matches_the_page() {
+        // Every drawing and colour the page offers can be saved.
+        let page = include_str!("../../src/index.html");
+        for (field, count) in [("phone_model", 19), ("phone_color", 10)] {
+            let list = page.split(&format!("name=\"{field}\"")).nth(1).unwrap().split("</select>").next().unwrap();
+            let values: Vec<&str> = list.split("value=\"").skip(1).map(|v| v.split('"').next().unwrap()).collect();
+            assert_eq!(values.len(), count);
+            for v in values {
+                let saved = serde_json::to_value(serde_json::from_value::<Settings>(serde_json::json!({ field: v })).unwrap()).unwrap();
+                assert_eq!(saved[field], v);
+            }
+        }
+        assert!(serde_json::from_str::<Settings>(r#"{"phone_model":"../x"}"#).is_err());
     }
 
     #[test]

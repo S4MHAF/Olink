@@ -29,7 +29,13 @@ Based on Olink 0.1.3.
 - **Transfer notifications** with a live progress bar, and a short
   notification when the clipboard is sent or received.
 - **Notification filter**: choose which phone apps show up on the desktop.
-- **Quit** button in the window, a new icon and a glass theme.
+- **A new window**: a sidebar with your phone, its battery and one page at a
+  time, in dark or light slate glass, down to a narrow tile.
+- **Your phone's back** beside its name: your own photo, or else a still
+  drawing of the model.
+- **USB tethering**: connect over the cable, and move between cable and Wi-Fi
+  without scanning again.
+- **Quit** button in the window and a new icon.
 
 The top bar in the video, where files are dropped to send them, is a separate
 desktop shell and is **not part of this repository**. Without it, use
@@ -63,10 +69,26 @@ an OPPO Find X9 Ultra with Arch / CachyOS and Hyprland.
 - Runs in the tray and starts with your login, using ~35 MB in the
   background: the window (a web view) only exists while it's open.
 
+## Screenshots
+
 <p align="center">
-  <img src="docs/screenshots/midnight.png" width="49%" alt="Olink in the Midnight theme: black, with every word in green">
-  <img src="docs/screenshots/classic.png" width="49%" alt="Olink in the Classic theme: light, with square corners">
+  <img src="docs/screenshots/apps.png" width="99%" alt="Apps page: the phone and its battery in the sidebar, its apps in a grid">
 </p>
+<p align="center">
+  <img src="docs/screenshots/pairing.png" width="49%" alt="Pairing page with a QR code and three steps">
+  <img src="docs/screenshots/files.png" width="49%" alt="Files page with one file received and one being sent">
+  <img src="docs/screenshots/storage.png" width="49%" alt="Phone storage page listing folders and files">
+  <img src="docs/screenshots/notifications.png" width="49%" alt="Notifications page">
+  <img src="docs/screenshots/settings.png" width="49%" alt="Settings, with the phone picture choices">
+  <img src="docs/screenshots/light.png" width="49%" alt="The light theme">
+</p>
+<p align="center">
+  <img src="docs/screenshots/narrow.png" width="30%" alt="Narrow window: the sidebar becomes a rail of icons">
+  <img src="docs/screenshots/phones.png" width="66%" alt="Drawings of sixteen OPPO, OnePlus and realme phone backs">
+</p>
+
+<sub>All names, files, messages and the QR code in these pictures are made up.
+The phones are drawings made for Olink, not the makers' pictures.</sub>
 
 ## Install
 
@@ -125,7 +147,7 @@ notification.
 
 ### Firewall
 
-The phone connects in to TCP 10150-10152, 46888, 46890 and 46892, and the
+The phone connects in to TCP 10150-10152, 46888, 46890 and 46892, and UDP 10150, and the
 phone screen uses UDP 46900-46999 ([what each port is for](ARCHITECTURE.md#ports)).
 With ufw (the package installs a profile):
 
@@ -145,12 +167,22 @@ scroll for the touchpad, notifications, clipboard sharing, start on login.
 
 ## Themes
 
-Olink follows your desktop's light or dark setting, using the two themes of
-its sister app [Streamline](https://github.com/whozdgt/streamline):
-**Midnight** when dark (black, every word in the accent green, rounded
-shapes) and **Classic** when light (square corners, black text). The icon
-has a version for each. To keep Midnight all the time, see the note at the
-top of `src/styles.css`.
+Olink follows your desktop's light or dark setting. The sun or moon button at
+the top of the window, or Settings → Look, keeps one of them. The window is
+translucent: a compositor that blurs (Hyprland, KWin) shows the desktop softly
+through it.
+
+## Your phone's picture
+
+**Settings → Phone picture → Choose a photo…** puts a real photo of your phone
+beside its name. A PNG with a clear background looks best. The photo is copied
+to `~/.config/olink` and stays on your computer.
+
+Without a photo, Olink draws the back of the phone from its name, for example
+"OPPO Find X9" or "OnePlus 13". If you renamed the phone, or its colour is
+different, choose both in the same place. A model without its own drawing gets
+a plain one. The makers' product photos are theirs, so they don't come with
+Olink.
 
 ## Security
 

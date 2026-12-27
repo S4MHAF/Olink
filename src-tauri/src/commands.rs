@@ -46,6 +46,11 @@ pub async fn pick_files_to_send(window: tauri::WebviewWindow, folders: Option<bo
 /// parent is the app window when this process has one (the tray's process
 /// doesn't, so there the picker stands alone).
 pub(crate) async fn pick_paths(app: &tauri::AppHandle, folders: bool) -> Result<Vec<std::path::PathBuf>, String> {
+    let title = crate::i18n::t(if folders { "dialog.send_folders" } else { "dialog.send_files" }, &[]);
+    pick(app, title, crate::i18n::t("dialog.send", &[]), folders, true).await
+}
+
+async fn pick(app: &tauri::AppHandle, title: String, accept: String, folders: bool, multiple: bool) -> Result<Vec<std::path::PathBuf>, String> {
     let (tx, rx) = tokio::sync::oneshot::channel::<Vec<std::path::PathBuf>>();
     let a = app.clone();
     app.run_on_main_thread(move || {
@@ -54,8 +59,6 @@ pub(crate) async fn pick_paths(app: &tauri::AppHandle, folders: bool) -> Result<
         use std::rc::Rc;
         use tauri::Manager;
         let parent = a.get_webview_window("main").and_then(|w| w.gtk_window().ok());
-        let title = crate::i18n::t(if folders { "dialog.send_folders" } else { "dialog.send_files" }, &[]);
-        let accept = crate::i18n::t("dialog.send", &[]);
         let cancel_label = crate::i18n::t("dialog.cancel", &[]);
         let dlg = gtk::FileChooserNative::new(
             Some(&title),
@@ -64,7 +67,7 @@ pub(crate) async fn pick_paths(app: &tauri::AppHandle, folders: bool) -> Result<
             Some(&accept),
             Some(&cancel_label),
         );
-        dlg.set_select_multiple(true);
+        dlg.set_select_multiple(multiple);
         dlg.set_modal(true);
         // GTK doesn't keep native dialogs alive: hold it until it answers.
         let keep = Rc::new(RefCell::new(Some(dlg.clone())));
@@ -276,6 +279,42 @@ pub fn ui_log(msg: String) {
 pub async fn phone_state() -> Result<Value, String> {
     // Includes a pairing question that's waiting (it may be what opened us).
     call("phone_state", Value::Null).await
+}
+
+/// The paired phone's name (for example "Alex's phone"), from the pairing
+/// record; empty when unknown. It comes from the phone: cleaned like a status line.
+#[tauri::command]
+pub fn phone_name() -> String {
+    let n: String = crate::status::phone_name()
+        .chars()
+        .filter(|&c| !c.is_control() && !crate::util::is_invisible_format(c))
+        .take(64)
+        .collect();
+    n.trim().to_string()
+}
+
+/// The user's own photo of the phone for the sidebar, as a `data:` URL;
+/// empty when none was chosen.
+#[tauri::command]
+pub async fn phone_photo() -> String {
+    tokio::task::spawn_blocking(crate::phonephoto::load).await.unwrap_or_default()
+}
+
+/// Let the user pick that photo and keep a copy of it. Returns the photo,
+/// or empty when cancelled. As with sending, the page never names a path.
+#[tauri::command]
+pub async fn pick_phone_photo(window: tauri::WebviewWindow) -> Result<String, String> {
+    use tauri::Manager;
+    let title = crate::i18n::t("dialog.photo", &[]);
+    let picked = pick(window.app_handle(), title, crate::i18n::t("dialog.photo_use", &[]), false, false).await?;
+    let Some(file) = picked.into_iter().next() else { return Ok(String::new()) };
+    tokio::task::spawn_blocking(move || crate::phonephoto::keep(&file)).await.map_err(|e| e.to_string())?
+}
+
+/// Forget the chosen photo (only Olink's copy is deleted).
+#[tauri::command]
+pub fn remove_phone_photo() -> Result<(), String> {
+    crate::phonephoto::remove()
 }
 
 /// Start screen casting from the app (same as tapping Screencast on the

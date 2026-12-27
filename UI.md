@@ -5,13 +5,16 @@ framework, no build step, no bundler: what's in `src/` is what runs.
 
 | File | What it is |
 |---|---|
-| `src/index.html` | The page: header, pairing panel (QR), phone screen panel with the app grid, files panel, notifications, settings dialog, pairing dialog, drop overlay, toast. Static text is marked with `data-i18n` |
+| `src/index.html` | The page: header (name, Send files, light/dark, Settings, Quit), sidebar (photo of the phone, battery and status, Show phone screen, navigation) and one panel at a time: pairing (QR), apps, files, phone storage, notifications; then the dialogs, drop overlay and toast. Static text is marked with `data-i18n` |
 | `src/main.js` | All behaviour (ES module) |
+| `src/phones.js` | Drawings of phone backs (SVG, made for Olink, no logos): `SHAPES` holds each model's camera layout, `COLORS` the bodies, `NAMES` the rules that pick a model from the phone's name, since the phone only reports the generic id `2B1488`. To add a model, add it to `SHAPES` and `NAMES`, the list in `index.html`, `PhoneModel` in `settings.rs`, and the count in its test |
 | `src/i18n.js` | Loads `src/locales/<lang>.json` and fills the page. `t(key, vars)` for text built in script |
 | `src/locales/` | i18next JSON catalogs (`en`, `zh-CN`). The Rust backend embeds the same files. See `src/locales/README.md` |
-| `src/styles.css` | All styling, in the design language of [Streamline](https://github.com/whozdgt/streamline): CSS variables on `:root` are the dark **Midnight** theme, and `prefers-color-scheme: light` swaps in **Classic** |
-| `src/assets/` | The icon: `olink.svg` (Midnight) and `olink-classic.svg` (Classic); the header's `<picture>` picks one with the theme |
-| `src/fonts/` | Optional Inter font (falls back to the system UI font) |
+| `src/styles.css` | All styling: CSS variables on `:root` are the dark theme (setting value `midnight`), and `prefers-color-scheme: light` swaps in the light one (`classic`). The style is called Slate: large light type, thin rules for lists and the app grid, square corners, blue-greys; its rules are at the top of the file. Text uses the desktop's interface font |
+| `src/assets/` | The icon: `olink.svg` (dark) and `olink-classic.svg` (light). The header draws the same mark as an outline, like the other icons |
+| `src/assets/phone-photo.png` | Optional photo of the phone's back for the sidebar (transparent PNG, upright). Kept out of git because product photos belong to their maker; without it the page shows the drawing from `phones.js`. The user's own photo, or a model or colour chosen in Settings, wins over this one |
+| `src/assets/phone-spin-sheet.webp` | Optional sheet of the phone turning once: 300 views of 152x334 with transparency, 26 per row, the first matching the photo (`SPIN` in `main.js` holds these figures). A canvas blends neighbouring views at 30 draws per second. Keep that limit: in WebKitGTK 60 draws cost about two and a half times as much CPU. Shown while the phone is connected and the window is visible; not with reduced motion. Kept out of git like the photo |
+| `src/fonts/` | Not used at the moment |
 
 Preview it in any browser without the app: serve `src/` (for example
 `python3 -m http.server -d src`) and open `index.html#demo`, which fills the
@@ -51,11 +54,15 @@ the backend resolved.
 | Command | Args | Does |
 |---|---|---|
 | `phone_state` | – | Current state as a list of events (below), on page load |
+| `phone_name` | – | The paired phone's name, or empty (shown beside the photo; comes from the phone, so text only) |
+| `phone_photo` | – | The user's own photo of the phone as a `data:image/…` URL, or empty |
+| `pick_phone_photo` | – | Open the file picker, keep a copy of the photo (PNG, JPEG or WebP, up to 10 MB) and return it like `phone_photo`; empty if cancelled |
+| `remove_phone_photo` | – | Delete Olink's copy |
 | `start_cast` | `{ app: null \| "com.package.name" }` | Show the phone screen, or one app |
 | `pick_files_to_send` | `{ folders: bool }` | Open the file / folder picker and send what's picked |
 | `cancel_transfer` | `{ id }` | Stop a transfer to the phone |
 | `open_received_folder` | – | Open `~/Downloads/Olink` |
-| `get_settings` / `set_settings` | `{ settings }` | `cast_quality` (`smooth`/`balanced`/`sharp`), `scroll_mode` (`swipe`/`scroll`), `desktop_notifications`, `share_clipboard`, `start_on_login` (booleans), `notification_apps` (list of app names or packages; empty = every app), `theme` (`system`/`midnight`/`classic`), `language` (`system`/`en`/`zh-CN`), `pc_name` (text, ≤ 40 characters, no control characters; empty = the computer's name), `setup_done` (the first-start language welcome was answered; send it back unchanged). `get_settings` also returns `computer_name` (the name field's placeholder) and `effective_language` (`en` or `zh-CN`, after resolving `system`) |
+| `get_settings` / `set_settings` | `{ settings }` | `cast_quality` (`smooth`/`balanced`/`sharp`), `scroll_mode` (`swipe`/`scroll`), `desktop_notifications`, `share_clipboard`, `start_on_login` (booleans), `notification_apps` (list of app names or packages; empty = every app), `theme` (`system`/`midnight`/`classic`), `phone_model` and `phone_color` (`auto` or a key of `SHAPES` / `COLORS` in `phones.js`), `language` (`system`/`en`/`zh-CN`), `pc_name` (text, ≤ 40 characters, no control characters; empty = the computer's name), `setup_done` (the first-start language welcome was answered; send it back unchanged). `get_settings` also returns `computer_name` (the name field's placeholder) and `effective_language` (`en` or `zh-CN`, after resolving `system`) |
 | `answer_pairing` | `{ id, allow }` | Answer "Allow this phone to connect?" |
 | `ui_log` | `{ msg }` | Write a line to the app's log |
 | `phone_list` | `{ path }` | Entries of a phone folder (`/storage/emulated/0/...`): `[{name, path, dir, size, modified, uri}]`, folders first; `uri` is the entry's `file://` URI under `~/Phone` (empty while it isn't mounted) |
@@ -67,7 +74,7 @@ Events arrive on the `"phone"` channel as `{ kind, ... }`:
 | `kind` | Fields | Meaning |
 |---|---|---|
 | `qr` | `svg`, `addr` | Pairing QR code |
-| `connected` / `disconnected` | `peer` | Phone connection |
+| `connected` / `disconnected` | `peer`, `link` (`usb` or `wifi`; only when connected) | Phone connection |
 | `battery` | `level`, `charging` | Phone battery |
 | `casting` | `on` | Phone screen window open |
 | `apps` | `apps: [{pkg, name, icon, recent}]` | Apps that can be shown alone; `icon` is a checked `data:image/…` URL or empty |
@@ -79,6 +86,9 @@ Events arrive on the `"phone"` channel as `{ kind, ... }`:
 
 ## Window and sizes
 
-Default 960×640, minimum 720×480. The window only exists while it's open
+Default 960×640, minimum 340×360. Keep the
+minimum small: a tiling compositor (Hyprland) gives the window whatever tile
+it likes, and shrinks the picture when the tile is under the minimum, so the
+layout never gets to adapt. Under 580 px the sidebar is an icon rail. The window only exists while it's open
 (closing it ends its process; the app keeps running in the tray), so the
 page always starts fresh and rebuilds itself from `phone_state`.

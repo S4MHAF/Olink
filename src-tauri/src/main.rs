@@ -22,6 +22,7 @@ mod i18n;
 mod instance;
 mod ipc;
 mod phonemount;
+mod phonephoto;
 mod protocol;
 mod scp;
 mod settings;
@@ -352,6 +353,10 @@ fn run_window() {
             commands::open_received_folder,
             commands::ui_log,
             commands::phone_state,
+            commands::phone_name,
+            commands::phone_photo,
+            commands::pick_phone_photo,
+            commands::remove_phone_photo,
             commands::start_cast,
             commands::phone_list,
             commands::phone_open,

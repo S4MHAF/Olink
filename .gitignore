@@ -13,3 +13,7 @@
 # Local certs generated at runtime
 *.pfx
 /src-tauri/certs/*.pem
+
+# The phone's photo in the sidebar (the maker's picture, see UI.md)
+/src/assets/phone-photo.png
+/src/assets/phone-spin-sheet.webp

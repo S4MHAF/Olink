@@ -5,6 +5,8 @@
   },
   "conn": {
     "on": "Connected",
+    "usb": "Connected · USB",
+    "wifi": "Connected · Wi-Fi",
     "off": "Not connected",
     "peer": "Phone at {{peer}}"
   },
@@ -17,7 +19,7 @@
     "title": "Connect your phone",
     "qr": "Pairing QR code",
     "starting": "Starting…",
-    "step1": "Put the phone on the same Wi-Fi as this computer.",
+    "step1": "Put the phone on the same Wi-Fi as this computer, or plug it in and turn on USB tethering.",
     "step2": "On the phone, open <b>Settings → Device connect → PC</b> and choose to scan a QR code.",
     "step3": "Scan this code.",
     "again": "Connected before? Tap this PC in <b>Settings → Device connect → PC</b> on the phone, no QR needed.",
@@ -44,8 +46,8 @@
     "asking": "Asking the phone to share its screen…"
   },
   "apps": {
-    "title": "Or show one app",
-    "hint": "It opens in its own window, and the phone stays free to use.",
+    "title": "Apps",
+    "hint": "Each opens in its own window, and the phone stays free to use.",
     "search": "Search apps",
     "waiting": "Waiting for the phone's app list…",
     "none": "No app matches “{{query}}”.",
@@ -63,7 +65,7 @@
     "send": "Send files…"
   },
   "notif": {
-    "title": "Recent notifications"
+    "title": "Notifications"
   },
   "settings": {
     "open": "Settings",
@@ -72,9 +74,33 @@
     "pc_name_hint": "What your phone calls this computer: in OPPO Share and in Settings → Device connect. Leave it empty to use the computer's name. The phone picks up a new name when it next connects.",
     "look": "Look",
     "theme": {
-      "system": "<b>Match my desktop</b> · dark glass at night, light glass by day",
-      "midnight": "<b>Dark glass</b> · warm charcoal, frosted",
-      "classic": "<b>Light glass</b> · soft ivory, frosted"
+      "system": "<b>Match my desktop</b> · dark or light, as your desktop is",
+      "midnight": "<b>Dark</b> · slate",
+      "classic": "<b>Light</b> · pale slate"
+    },
+    "phone": {
+      "label": "Phone picture",
+      "model_label": "Phone model",
+      "color_label": "Phone colour",
+      "model": {
+        "auto": "Automatic",
+        "plain": "Another phone"
+      },
+      "color": {
+        "auto": "Automatic",
+        "grey": "Grey",
+        "black": "Black",
+        "white": "White",
+        "blue": "Blue",
+        "green": "Green",
+        "purple": "Purple",
+        "pink": "Pink",
+        "gold": "Gold",
+        "orange": "Orange"
+      },
+      "hint": "A photo of your own phone looks best: a PNG with a clear background, upright. It stays on this computer. Without one, Olink draws the model; Automatic goes by the phone's name.",
+      "choose": "Choose a photo…",
+      "remove": "Remove photo"
     },
     "quality": {
       "label": "Phone screen quality",
@@ -97,7 +123,7 @@
     "background": {
       "label": "Running in the background",
       "login": "Start Olink in the tray when I log in",
-      "hint": "Closing this window keeps Olink running in the tray, so your phone can still connect. To stop it completely, use the Quit button at the top of this window or Quit Olink in the tray."
+      "hint": "Closing this window keeps Olink running in the tray, so your phone can still connect. To stop it completely, use Quit Olink at the top of this window or in the tray."
     },
     "saved": "Changes are saved right away. Screen quality applies the next time you show the phone screen.",
     "done": "Done",
@@ -163,7 +189,9 @@
     "big_other": "That's {{count}} files.",
     "big_part": " Most of it is in {{part}} ({{size}}).",
     "bytes": "{{n}} bytes",
-    "open_failed": "Couldn't open {{path}}: {{error}}"
+    "open_failed": "Couldn't open {{path}}: {{error}}",
+    "photo": "Choose a photo of your phone",
+    "photo_use": "Use photo"
   },
   "notify": {
     "received": "Received from your phone",
@@ -204,13 +232,20 @@
     "empty_folder": "{{name}} has no files in it.",
     "no_phone": "no phone connected (or casting disabled)",
     "bad_package": "not an app package name: \"{{name}}\"",
-    "cast_closed": "phone connection closed"
+    "cast_closed": "phone connection closed",
+    "photo_type": "Choose a PNG, JPEG or WebP picture.",
+    "photo_size": "The photo can be at most {{max}} MB.",
+    "photo_save": "Couldn't save the photo: {{error}}"
   },
   "welcome": {
     "title": "Welcome to Olink",
     "lang": "Choose your language",
     "hint": "You can change it later in Settings.",
     "continue": "Continue"
+  },
+  "head": {
+    "light": "Switch to light",
+    "dark": "Switch to dark"
   },
   "quit": {
     "open": "Quit Olink",

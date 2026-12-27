@@ -12,6 +12,7 @@
 // #demo, so the layout can be previewed.
 
 import { applyDom, t, useLocale } from "./i18n.js";
+import { drawPhone, modelFromName } from "./phones.js";
 
 const tauri = window.__TAURI__;
 const core = tauri?.core;
@@ -74,31 +75,244 @@ const fail = (e) => toast(errorText(e), "error");
 // ---- Connection, battery, casting ---------------------------------------
 
 let connected = false;
+let apps = [];
 let casting = false;
 let peerLabel = "";
+let linkKind = ""; // "usb" or "wifi"
 let batteryState = null;
 let lastAddr = "";
 let computerName = "";
 // The first-start welcome was answered (kept so saving Settings doesn't undo it).
 let setupDone = true;
 
-function setConnected(on, peer) {
+function setConnected(on, peer, link) {
   const wasConnected = connected;
   connected = on;
   peerLabel = peer || "";
-  $("conn").textContent = on ? t("conn.on") : t("conn.off");
+  linkKind = on ? link : "";
+  $("conn").textContent = !on ? t("conn.off") : linkKind === "usb" ? t("conn.usb") : linkKind === "wifi" ? t("conn.wifi") : t("conn.on");
   $("conn").title = on && peerLabel ? t("conn.peer", { peer: peerLabel }) : "";
   $("conn").className = `pill ${on ? "pill--on" : "pill--off"}`;
-  $("pair-panel").hidden = on;
-  $("screen-panel").hidden = !on;
-  $("files-panel").hidden = !on;
-  $("phone-files-panel").hidden = !on;
+  $("handset").classList.toggle("handset--on", on);
+  spinPhone();
+  $("cast").hidden = !on;
+  $("nav").hidden = !on;
+  $("head-send").hidden = !on;
+  renderView();
+  if (on && !wasConnected) showPhoneName();
   // Only on a new connection: this also runs when the language changes.
   if (on && !wasConnected) setTimeout(() => loadPhoneFolder(pf.path), 1500); // give ~/Phone a moment to mount
   if (!on) {
     $("battery").hidden = true;
+    $("level").hidden = true;
+    $("phone-name").hidden = true;
     setCasting(false);
   }
+}
+
+// ---- Views ----------------------------------------------------------------
+
+// One panel at a time, picked in the sidebar. Without a phone the pairing
+// panel shows instead, with any notifications already received under it.
+const VIEWS = { apps: "screen-panel", files: "files-panel", storage: "phone-files-panel", notifs: "notif-panel" };
+let view = "apps";
+let unread = 0;
+
+function renderView() {
+  $("pair-panel").hidden = connected;
+  for (const [name, id] of Object.entries(VIEWS)) $(id).hidden = !connected || name !== view;
+  const count = $("notifs").children.length;
+  if (!connected && count) $("notif-panel").hidden = false;
+  $("notif-empty").hidden = count > 0;
+  if (!$("notif-panel").hidden) unread = 0;
+  $("notif-badge").textContent = unread || "";
+  $("notif-badge").hidden = !unread;
+  for (const b of $("nav").children) {
+    if (b.dataset.view === view) b.setAttribute("aria-current", "page");
+    else b.removeAttribute("aria-current");
+  }
+}
+
+for (const b of $("nav").children) {
+  b.addEventListener("click", () => {
+    view = b.dataset.view;
+    renderView();
+    $("content").scrollTop = 0;
+  });
+}
+
+// The phone's picture in the sidebar, the first of these there is: the user's
+// own photo (Settings), the photo this build came with (unless Settings names
+// a model or a colour), or a still drawing of the model (phones.js).
+const picture = { own: "", model: "auto", color: "auto", name: "", photo: true, drawn: "" };
+
+function showPicture() {
+  const own = !!picture.own;
+  const drawn = !own && (!picture.photo || picture.model !== "auto" || picture.color !== "auto");
+  if (own) $("handset-own").src = picture.own;
+  else $("handset-own").removeAttribute("src");
+  $("handset-own").hidden = !own;
+  $("handset").classList.toggle("handset--own", own);
+  $("photo-remove").hidden = !own;
+  $("photo-models").hidden = own;
+  $("handset").classList.toggle("handset--drawn", drawn);
+  $("handset-photo").hidden = drawn || own;
+  const model = picture.model === "auto" ? modelFromName(picture.name) : picture.model;
+  const key = drawn ? `${model} ${picture.color}` : "";
+  if (key !== picture.drawn) {
+    picture.drawn = key;
+    $("handset-drawing").replaceChildren(...(drawn ? [drawPhone(model, picture.color)] : []));
+  }
+  spinPhone();
+}
+
+function setOwnPhoto(url) {
+  picture.own = String(url || "").startsWith("data:image/") ? url : "";
+  showPicture();
+}
+
+$("photo-pick").addEventListener("click", async () => {
+  try {
+    const url = await invoke("pick_phone_photo");
+    if (url) setOwnPhoto(url);
+  } catch (e) {
+    fail(e);
+  }
+});
+$("photo-remove").addEventListener("click", async () => {
+  try {
+    await invoke("remove_phone_photo");
+    setOwnPhoto("");
+    $("photo-pick").focus();
+  } catch (e) {
+    fail(e);
+  }
+});
+// Not a picture after all: back to the drawing.
+$("handset-own").addEventListener("error", () => picture.own && setOwnPhoto(""));
+
+function setPicture(settings) {
+  picture.model = settings?.phone_model || "auto";
+  picture.color = settings?.phone_color || "auto";
+  showPicture();
+}
+
+function setupPhoto() {
+  const img = $("handset-photo");
+  const missing = () => {
+    picture.photo = false;
+    showPicture();
+  };
+  if (img.complete && !img.naturalWidth) missing();
+  else img.addEventListener("error", missing);
+}
+
+// While the phone is connected and the window can be seen, its picture turns.
+// The optional sheet beside the photo holds SPIN.frames views of one turn, in
+// rows of SPIN.cols; the photo is the first view. Each drawn frame blends the
+// two nearest views, so the turn has no visible steps. 30 draws a second is a
+// deliberate limit: every draw repaints the window (see UI.md).
+const SPIN = { src: "./assets/phone-spin-sheet.webp", frames: 300, cols: 26, w: 152, h: 334, turnMs: 24000, fps: 30 };
+const stillPhone = matchMedia("(prefers-reduced-motion: reduce)");
+const spin = { sheet: null, loading: false, missing: false, canvas: null, pos: 0, last: 0, raf: 0 };
+
+function spinPhone() {
+  const img = $("handset-photo");
+  const still = $("handset").matches(".handset--drawn, .handset--own");
+  if (spin.missing || (still && !spin.canvas)) return;
+  const wanted = connected && !still && !stillPhone.matches;
+  if (wanted && !spin.sheet) return loadSpin();
+  if (!wanted) {
+    // Back to the photo; let go of the decoded sheet (about 60 MB).
+    cancelAnimationFrame(spin.raf);
+    spin.raf = 0;
+    spin.pos = 0;
+    spin.sheet?.close();
+    spin.sheet = null;
+    if (spin.canvas) spin.canvas.hidden = true;
+    img.hidden = still;
+    return;
+  }
+  if (!spin.canvas) {
+    spin.canvas = document.createElement("canvas");
+    spin.canvas.className = "handset__photo handset__spin";
+    img.after(spin.canvas);
+    new ResizeObserver(spinPhone).observe($("handset"));
+  }
+  spin.canvas.hidden = false;
+  img.hidden = true;
+  // No size: the layout is too small to show the phone.
+  const height = Math.round(spin.canvas.clientHeight * devicePixelRatio);
+  if (height && spin.canvas.height !== height) {
+    spin.canvas.height = height;
+    spin.canvas.width = Math.round((height * SPIN.w) / SPIN.h);
+  }
+  if (height) drawSpin();
+  const run = height > 0 && !document.hidden;
+  if (run && !spin.raf) {
+    spin.last = 0;
+    spin.raf = requestAnimationFrame(turnPhone);
+  } else if (!run) {
+    cancelAnimationFrame(spin.raf);
+    spin.raf = 0;
+  }
+}
+
+async function loadSpin() {
+  if (spin.loading) return;
+  spin.loading = true;
+  try {
+    const img = new Image();
+    img.src = SPIN.src;
+    await img.decode();
+    spin.sheet = await createImageBitmap(img);
+  } catch {
+    spin.missing = true;
+  }
+  spin.loading = false;
+  spinPhone(); // the phone may have gone meanwhile
+}
+
+function turnPhone(now) {
+  spin.raf = requestAnimationFrame(turnPhone);
+  const gap = now - spin.last;
+  if (spin.last && gap < 1000 / SPIN.fps - 4) return;
+  // After a stall, go on from the same angle instead of jumping ahead.
+  if (spin.last) spin.pos = (spin.pos + (Math.min(gap, 100) / SPIN.turnMs) * SPIN.frames) % SPIN.frames;
+  spin.last = now;
+  drawSpin();
+}
+
+function drawSpin() {
+  const { width, height } = spin.canvas;
+  const ctx = spin.canvas.getContext("2d");
+  const view = Math.floor(spin.pos);
+  const part = spin.pos - view;
+  const put = (n, alpha, mode) => {
+    ctx.globalCompositeOperation = mode;
+    ctx.globalAlpha = alpha;
+    const x = (n % SPIN.cols) * SPIN.w;
+    const y = Math.floor(n / SPIN.cols) * SPIN.h;
+    ctx.drawImage(spin.sheet, x, y, SPIN.w, SPIN.h, 0, 0, width, height);
+  };
+  put(view % SPIN.frames, 1 - part, "copy");
+  put((view + 1) % SPIN.frames, part, "lighter");
+}
+document.addEventListener("visibilitychange", spinPhone);
+stillPhone.addEventListener("change", spinPhone);
+setupPhoto();
+
+// The phone's own name, from the pairing record.
+async function showPhoneName() {
+  let name = "";
+  try {
+    name = (await invoke("phone_name")) || "";
+  } catch (_) {}
+  $("phone-name").textContent = name;
+  $("phone-name").title = name;
+  $("phone-name").hidden = !name || !connected;
+  picture.name = name;
+  showPicture();
 }
 
 function setBattery(level, charging) {
@@ -107,7 +321,15 @@ function setBattery(level, charging) {
   b.hidden = false;
   b.textContent = t(charging ? "battery.charging" : "battery.level", { level });
   b.title = t("battery.title");
-  b.classList.toggle("chip--low", level <= 15 && !charging);
+  const low = level <= 15 && !charging;
+  b.classList.toggle("chip--low", low);
+  // The figure in the sidebar; the chip carries the same for screen readers.
+  const n = $("level");
+  n.hidden = false;
+  n.textContent = `${level}%`;
+  n.style.setProperty("--level", `${level}%`);
+  n.title = `${b.title}: ${b.textContent}`;
+  n.className = `level${low ? " level--low" : ""}${charging ? " level--charging" : ""}`;
 }
 
 function setCasting(on) {
@@ -118,8 +340,6 @@ function setCasting(on) {
 }
 
 // ---- App picker -----------------------------------------------------------
-
-let apps = [];
 
 // "com.instagram.android" → "Instagram" when the phone hasn't told us a name.
 function guessName(pkg) {
@@ -188,7 +408,6 @@ async function castApp(a) {
 
 const MAX_NOTIFS = 20;
 function addNotification({ app, title, text }) {
-  $("notif-panel").hidden = false;
   const li = el("li", "notif");
   const head = el("div", "notif__head");
   head.append(
@@ -199,6 +418,8 @@ function addNotification({ app, title, text }) {
   const ul = $("notifs");
   ul.prepend(li);
   while (ul.children.length > MAX_NOTIFS) ul.lastChild.remove();
+  unread = Math.min(unread + 1, MAX_NOTIFS);
+  renderView();
 }
 
 // ---- Transfers -------------------------------------------------------------
@@ -210,6 +431,13 @@ function fmtBytes(n) {
   let i = 0;
   while (v >= 1024 && i < units.length - 1) { v /= 1024; i++; }
   return `${v < 10 ? v.toFixed(1) : Math.round(v)} ${units[i]}`;
+}
+
+// Progress of the newest running transfer, beside "Files" in the sidebar.
+function renderFilesBadge() {
+  const active = [...transferRows.values()].reverse().find((r) => r.li.dataset.state === "sending" || r.li.dataset.state === "receiving");
+  $("files-badge").hidden = !active;
+  $("files-badge").textContent = active ? `${active.pct}%` : "";
 }
 
 // One row per transfer, updated in place as events arrive (keyed by id).
@@ -252,7 +480,7 @@ function onTransfer(transfer, opts = {}) {
   }
   row.payload = transfer;
   const files = transfer.files || [];
-  row.dir.textContent = transfer.outgoing ? "↑" : "↓";
+  row.dir.dataset.dir = transfer.outgoing ? "out" : "in";
   row.li.title = t(transfer.outgoing ? "transfer.to" : "transfer.from", { files: files.join("\n") });
   row.name.textContent = files.length > 1 ? t("transfer.more", { name: files[0], count: files.length - 1 }) : files[0] || t("transfer.files");
   const pct = transfer.bytes > 0 ? Math.min(100, Math.round((transfer.done / transfer.bytes) * 100)) : 0;
@@ -270,7 +498,9 @@ function onTransfer(transfer, opts = {}) {
   row.bar.hidden = !(transfer.state === "sending" || transfer.state === "receiving");
   // Transfers to the phone can be stopped from here (the phone can stop any).
   row.cancel.hidden = !(transfer.outgoing && (transfer.state === "waiting" || transfer.state === "sending"));
-  row.fill.style.width = `${pct}%`;
+  row.fill.style.transform = `scaleX(${pct / 100})`;
+  row.pct = pct;
+  renderFilesBadge();
   if (opts.quiet) return;
   if (transfer.state === "done") toast(t(transfer.outgoing ? "transfer.toast_sent" : "transfer.toast_received"));
   if (transfer.state === "failed") toast(stateText, "error");
@@ -287,7 +517,7 @@ function onEvent(ev) {
       $("addr").textContent = t("pair.addr", { addr: lastAddr });
       break;
     case "connected":
-      setConnected(true, ev.peer);
+      setConnected(true, ev.peer, ev.link);
       toast(t("toast.connected"));
       break;
     case "disconnected":
@@ -306,7 +536,7 @@ function onEvent(ev) {
     case "apps":
       apps = ev.apps || [];
       renderApps();
-      break;
+          break;
     case "transfer":
       onTransfer(ev);
       break;
@@ -432,6 +662,8 @@ function readSettingsForm() {
     share_clipboard: f.share_clipboard.checked,
     start_on_login: f.start_on_login.checked,
     theme: f.theme.value || "system",
+    phone_model: f.phone_model.value || "auto",
+    phone_color: f.phone_color.value || "auto",
     pc_name: f.pc_name.value.trim(),
     language: f.language.value || "system",
     setup_done: setupDone,
@@ -447,6 +679,8 @@ function fillSettingsForm(s) {
   f.share_clipboard.checked = !!s.share_clipboard;
   f.start_on_login.checked = !!s.start_on_login;
   f.theme.value = s.theme || "system";
+  f.phone_model.value = s.phone_model || "auto";
+  f.phone_color.value = s.phone_color || "auto";
   f.pc_name.value = s.pc_name || "";
   f.language.value = s.language || "system";
   computerName = s.computer_name || "";
@@ -458,6 +692,33 @@ $("open-settings").addEventListener("click", async () => {
   try {
     fillSettingsForm(await invoke("get_settings"));
     $("settings").showModal();
+  } catch (e) {
+    fail(e);
+  }
+});
+
+// Header: send files from any page.
+$("head-send").addEventListener("click", () => $("send-files").click());
+
+// Header: switch between light and dark (saved as the theme setting).
+const desktopLight = matchMedia("(prefers-color-scheme: light)");
+function isLight() {
+  const forced = document.documentElement.dataset.theme;
+  return forced ? forced === "classic" : desktopLight.matches;
+}
+function renderThemeToggle() {
+  const label = t(isLight() ? "head.dark" : "head.light");
+  $("theme-toggle").title = label;
+  $("theme-toggle").setAttribute("aria-label", label);
+  $("theme-toggle").classList.toggle("head__btn--light", isLight());
+}
+desktopLight.addEventListener("change", renderThemeToggle);
+$("theme-toggle").addEventListener("click", async () => {
+  const theme = isLight() ? "midnight" : "classic";
+  applyTheme(theme);
+  try {
+    const saved = await invoke("get_settings");
+    if (saved) await invoke("set_settings", { settings: { ...saved, theme } });
   } catch (e) {
     fail(e);
   }
@@ -475,15 +736,12 @@ $("quit-ask").addEventListener("close", async () => {
 });
 
 // Settings → Look: "system" leaves it to prefers-color-scheme; the other
-// two force a theme (styles.css keys on <html data-theme>), header icon too.
+// two force a theme (styles.css keys on <html data-theme>).
 function applyTheme(theme) {
   const root = document.documentElement;
   if (theme === "midnight" || theme === "classic") root.dataset.theme = theme;
   else delete root.dataset.theme;
-  const light = $("brand-light");
-  if (light) {
-    light.media = theme === "classic" ? "all" : theme === "midnight" ? "not all" : "(prefers-color-scheme: light)";
-  }
+  renderThemeToggle();
 }
 
 // ---- First start: choose the language ----------------------------------------------
@@ -523,6 +781,7 @@ settingsForm.addEventListener("change", async () => {
   applyTheme(form.theme);
   try {
     await invoke("set_settings", { settings: form });
+    setPicture(form);
     const fresh = await invoke("get_settings");
     if (fresh) await applyLanguage(fresh);
   } catch (e) {
@@ -618,8 +877,8 @@ function renderPhoneFolder() {
     const li = el("li", "pf__row");
     li.dataset.path = e.path;
     li.tabIndex = 0;
-    const ext = e.dir ? "" : (e.name.includes(".") ? e.name.split(".").pop().slice(0, 4).toUpperCase() : "FILE");
-    const icon = el("span", `pf__icon${e.dir ? " pf__icon--dir" : ""}`, e.dir ? "▸" : ext);
+    const icon = el("span", `pf__icon${e.dir ? " pf__icon--dir" : ""}`);
+    icon.setAttribute("aria-hidden", "true");
     const name = el("span", "pf__name", e.name);
     const meta = el("span", "pf__meta", e.dir ? t("storage.folder") : fmtBytes(e.size));
     const date = el("span", "pf__date", e.modified ? new Date(e.modified).toLocaleDateString() : "");
@@ -686,7 +945,8 @@ function renderDrop() {
 // updates the open window, including rows already on screen).
 function refreshDynamic() {
   applyDom();
-  setConnected(connected, peerLabel);
+  renderThemeToggle();
+  setConnected(connected, peerLabel, linkKind);
   if (batteryState) setBattery(batteryState.level, batteryState.charging);
   renderApps();
   for (const row of transferRows.values()) {
@@ -729,6 +989,8 @@ let demoSettings = {
   share_clipboard: true,
   start_on_login: true,
   theme: "system",
+  phone_model: "auto",
+  phone_color: "auto",
   pc_name: "",
   language: "system",
   setup_done: false,
@@ -744,11 +1006,12 @@ function demo(cmd, args) {
     demoSettings = { ...demoSettings, ...args.settings };
     return null;
   }
+  if (cmd === "phone_name") return DEMO ? "Alex's Find X9" : "";
   if (cmd === "phone_state") {
     if (!DEMO) return [];
     const app = (pkg, name, recent = false) => ({ pkg, name, icon: "", recent });
     return [
-      { kind: "connected", peer: "192.168.1.156" },
+      { kind: "connected", peer: "192.168.1.20", link: "usb" },
       { kind: "battery", level: 82, charging: true },
       { kind: "apps", apps: [
         app("com.whatsapp", "WhatsApp", true), app("com.spotify.music", "Spotify", true),
@@ -759,7 +1022,7 @@ function demo(cmd, args) {
       ] },
       { kind: "transfer", id: "1", outgoing: true, state: "sending", files: ["holiday-video.mp4"], bytes: 734003200, done: 301989888 },
       { kind: "transfer", id: "2", outgoing: false, state: "done", files: ["IMG_2041.jpg", "IMG_2042.jpg", "IMG_2043.jpg"], bytes: 9437184, done: 9437184 },
-      { kind: "notification", app: "WhatsApp", title: "Sam", text: "Are you still coming tonight?" },
+      { kind: "notification", app: "WhatsApp", title: "Alex", text: "Are you still coming tonight?" },
     ];
   }
   if (cmd === "phone_list") {
@@ -768,7 +1031,7 @@ function demo(cmd, args) {
     return [f("DCIM", 0, true), f("Download", 0, true), f("Documents", 0, true), f("Pictures", 0, true),
       f("notes.pdf", 1042989), f("IMG_2041.jpg", 3145728), f("holiday-video.mp4", 734003200)];
   }
-  if (cmd === "start_cast" || cmd === "pick_files_to_send" || cmd === "open_received_folder" || cmd === "phone_open" || cmd === "phone_prefetch") {
+  if (cmd === "start_cast" || cmd === "pick_files_to_send" || cmd === "open_received_folder" || cmd === "phone_open" || cmd === "pick_phone_photo" || cmd === "phone_prefetch") {
     throw new Error(t("demo.need_app"));
   }
   return null;
@@ -781,6 +1044,7 @@ function demo(cmd, args) {
   } catch (_) {}
   if (settings) {
     applyTheme(settings.theme);
+    setPicture(settings);
     computerName = settings.computer_name || "";
   }
   try {
@@ -789,6 +1053,9 @@ function demo(cmd, args) {
     uiLog(`i18n: ${e}`);
   }
   refreshDynamic();
+  try {
+    setOwnPhoto(await invoke("phone_photo"));
+  } catch (_) {}
   if (settings) setupDone = !!settings.setup_done;
   if (settings && !settings.setup_done) showWelcome(settings);
   setupDrop();
