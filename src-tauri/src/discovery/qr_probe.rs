@@ -26,6 +26,12 @@ use tokio::net::{TcpListener, UdpSocket};
 pub const ONET_PORT: u16 = 46888;
 
 /// Build the QR URL exactly as the Windows app does (raw JSON in `param`).
+/// The least error correction: on a clean screen it isn't needed, and fewer,
+/// bigger squares are easier for the phone's camera.
+fn pairing_code(url: &str) -> qrcode::QrResult<QrCode> {
+    QrCode::with_error_correction_level(url.as_bytes(), qrcode::EcLevel::L)
+}
+
 pub fn qr_url(ip: &str, device_id: &str, bt_mac: &str, name: &str) -> String {
     let oconn = serde_json::json!({ "oconn": {
         "bm": bt_mac,
@@ -90,7 +96,7 @@ pub async fn run(args: &[String]) -> anyhow::Result<()> {
     let bt_mac = bt_mac().await.unwrap_or_else(|_| "00:00:00:00:00:00".into());
     let url = qr_url(&ip, device_id, &bt_mac, &crate::settings::pc_name());
 
-    let code = QrCode::new(url.as_bytes())?;
+    let code = pairing_code(&url)?;
     let img = code
         .render::<unicode::Dense1x2>()
         .dark_color(unicode::Dense1x2::Light)
@@ -124,7 +130,7 @@ pub async fn run(args: &[String]) -> anyhow::Result<()> {
                     continue;
                 }
                 let url = qr_url(&now, device_id, &bt_mac, &crate::settings::pc_name());
-                let Ok(code) = QrCode::new(url.as_bytes()) else { continue };
+                let Ok(code) = pairing_code(&url) else { continue };
                 let svg = code.render::<qrcode::render::svg::Color>().min_dimensions(480, 480).quiet_zone(true).build();
                 let _ = save_qr(&svg);
                 println!("address changed {last} → {now}; new QR");
@@ -141,6 +147,7 @@ pub async fn run(args: &[String]) -> anyhow::Result<()> {
     // ANNOUNCE advertises (DSP 10151, CSP 10152 = SCP below). Nothing else.
     let mut ports = vec![ONET_PORT, 10150, 10151, crate::scp::SCP_PORT];
     if pair_mode {
+        tokio::spawn(super::lan::run());
         ports.retain(|&p| p != crate::scp::SCP_PORT);
         let tcp = TcpListener::bind(("0.0.0.0", crate::scp::SCP_PORT)).await?;
         let me = crate::scp::server::LocalIdentity {
@@ -249,7 +256,7 @@ pub async fn run(args: &[String]) -> anyhow::Result<()> {
                         let mut cast_tx = std::env::var_os("OPLUS_CAST").is_some().then_some(cast_tx);
                         let cast_mirror_tx = cast_tx.clone();
                         // Reports Connected/Disconnected to the app for this data channel.
-                        let mut conn = ConnGuard::new(peer.ip().to_string());
+                        let mut conn = ConnGuard::new(peer.ip(), s.local_addr().map_or(peer.ip(), |a| a.ip()));
                         let cast_auto = std::env::var("OPLUS_CAST").map_or(false, |v| v != "manual");
                         let cast_auth = std::sync::Arc::new(crate::scp::odmf::AuthInfo::generate());
                         let mut authed = false;
@@ -497,7 +504,8 @@ pub async fn run(args: &[String]) -> anyhow::Result<()> {
                                 }
                                 Some(_task_id) = fsend_rx.recv() => {
                                     if let (Some(sid), Some(port), Some(c)) = (win.session, win.server_port, cipher.as_ref()) {
-                                        let ip = local_ip().unwrap_or_default();
+                                        // Our end of this very connection (Wi-Fi and USB may both be up).
+                                        let ip = s.local_addr().map(|a| a.ip().to_string()).unwrap_or_default();
                                         let msg = crate::scp::pcsend::serverstart_json(&ip, port);
                                         let st = svc.entry(sid).or_insert_with(|| crate::scp::icdf::SessionState::new(c.fresh()));
                                         // Plain UTF-8 JSON: the phone's PtcDataSocket.onReceive does
@@ -529,7 +537,8 @@ pub async fn run(args: &[String]) -> anyhow::Result<()> {
                                 }
                                 Some(ev) = cast_rx.recv() => {
                                     if let Some(c) = cipher.as_mut() {
-                                        let ip = local_ip().unwrap_or_default();
+                                        // Our end of this very connection (Wi-Fi and USB may both be up).
+                                        let ip = s.local_addr().map(|a| a.ip().to_string()).unwrap_or_default();
                                         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
                                         if ev == CastEv::Notifications {
                                             let p = serde_json::json!({"key": "HeySynergy_Notification_Add", "value": ""}).to_string();
@@ -902,7 +911,7 @@ pub fn request_cast(app: Option<String>) -> anyhow::Result<()> {
 static REPLACE: std::sync::LazyLock<tokio::sync::watch::Sender<u64>> =
     std::sync::LazyLock::new(|| tokio::sync::watch::Sender::new(0));
 
-fn replace_data_channel() {
+pub(super) fn replace_data_channel() {
     REPLACE.send_modify(|n| *n += 1);
 }
 
@@ -913,20 +922,23 @@ static NEWEST_CONN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64:
 /// newer one has come up since (a replaced channel closing late mustn't mark
 /// the phone's new connection as gone).
 struct ConnGuard {
-    peer: String,
+    peer: std::net::IpAddr,
+    /// Our own address on this connection.
+    local: std::net::IpAddr,
     up: bool,
     id: u64,
 }
 
 impl ConnGuard {
-    fn new(peer: String) -> Self {
-        ConnGuard { peer, up: false, id: 0 }
+    fn new(peer: std::net::IpAddr, local: std::net::IpAddr) -> Self {
+        ConnGuard { peer, local, up: false, id: 0 }
     }
 
     fn set_up(&mut self) {
         self.up = true;
         self.id = NEWEST_CONN.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
-        crate::events::emit(crate::events::Event::Connected { peer: self.peer.clone() });
+        super::lan::connected(self.peer, self.local);
+        crate::events::emit(crate::events::Event::Connected { peer: self.peer.to_string(), link: super::lan::link_kind(self.local) });
     }
 }
 
@@ -1375,7 +1387,7 @@ impl OutClip {
 
 /// Reply to an SDP `QUERY` the way the phone's own probe server does
 /// (captured 2026-11-19): ANNOUNCE with our id/type/name and the SCP port.
-fn sdp_announce(query: &str, ip: &str) -> String {
+pub(super) fn sdp_announce(query: &str, ip: &str) -> String {
     let header = |k: &str| {
         query.lines().find_map(|l| l.strip_prefix(k).map(|v| v.trim().to_string())).unwrap_or_default()
     };
@@ -1395,6 +1407,12 @@ fn pairing_dir() -> anyhow::Result<std::path::PathBuf> {
         .or_else(|| std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".local/share")))
         .ok_or_else(|| anyhow::anyhow!("no HOME"))?
         .join("olink"))
+}
+
+/// Whether any phone has been paired with this computer.
+pub(super) fn has_paired_phone() -> bool {
+    let Ok(dir) = pairing_dir() else { return false };
+    std::fs::read_dir(dir).is_ok_and(|d| d.flatten().any(|e| e.file_name().to_string_lossy().starts_with("pairing-")))
 }
 
 /// Whether this phone was allowed before: a saved pairing with the same

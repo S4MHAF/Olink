@@ -43,18 +43,19 @@ pub fn on_win_message(text: &str, peer: std::net::IpAddr) {
     match v["api"].as_str() {
         Some("init.connected") => {
             let r = &v["result"];
+            let says = r["ip"].as_str().unwrap_or_default();
             let info = OshareInfo {
-                ip: r["ip"].as_str().unwrap_or_default().to_string(),
+                // The share server can't be authenticated (see PhonePinVerifier), so
+                // only ever talk to the phone we're connected to, whatever it says.
+                // Over USB tethering it names another of its addresses.
+                ip: peer.to_string(),
                 port: r["port"].as_u64().unwrap_or(0) as u16,
                 ca_pem: r["caCert"].as_str().unwrap_or_default().to_string(),
                 cert_pem: r["clientCert"].as_str().unwrap_or_default().to_string(),
                 key_pem: r["clientPriKey"].as_str().unwrap_or_default().to_string(),
             };
-            // The share server can't be authenticated (see PhonePinVerifier), so
-            // only ever talk to the phone we're connected to, whatever it says.
-            if info.ip.parse::<std::net::IpAddr>().ok() != Some(peer) {
-                println!("  ! OPPO Share says the phone is at {:?}, but it's connected from {peer}; ignoring", info.ip);
-                return;
+            if says != info.ip {
+                println!("  OPPO Share says the phone is at {says:?}; using {peer}, where it's connected from");
             }
             println!("  ★ OPPO Share identity received (phone {}:{}, client cert {} chars)", info.ip, info.port, info.cert_pem.len());
             dump_cert("ca.pem", info.ca_pem.as_bytes());
@@ -62,7 +63,7 @@ pub fn on_win_message(text: &str, peer: std::net::IpAddr) {
             *INFO.lock().unwrap() = Some(info);
         }
         Some("websocket.request") if v["body"]["method"] == "serverstart" => {
-            let ip = v["body"]["ip"].as_str().unwrap_or_default().to_string();
+            let says = v["body"]["ip"].as_str().unwrap_or_default();
             let port = v["body"]["port"].as_u64().unwrap_or(0) as u16;
             let Some(info) = INFO.lock().unwrap().clone() else {
                 println!("  ! serverstart before init.connected; can't connect");
@@ -70,9 +71,9 @@ pub fn on_win_message(text: &str, peer: std::net::IpAddr) {
             };
             // The server cert can't be verified (see PhonePinVerifier), so never
             // follow a serverstart to anywhere but the phone's own address.
-            if ip != info.ip {
-                println!("  ! serverstart points at {ip}, not the phone ({}); ignoring", info.ip);
-                return;
+            let ip = peer.to_string();
+            if says != ip {
+                println!("  serverstart says {says:?}; using the phone's address {ip}");
             }
             // Our own download (pull_files) asked for this server: hand it over.
             if let Some(w) = PULL_WAIT.lock().unwrap().take() {
@@ -754,6 +755,19 @@ mod tests {
     use super::*;
 
     const STREAMED_ZIP: &[u8] = &[80,75,3,4,20,0,8,0,8,0,0,0,33,0,0,0,0,0,0,0,0,0,0,0,0,0,5,0,0,0,97,46,116,120,116,203,72,205,201,201,87,40,200,200,207,75,5,0,80,75,7,8,27,151,114,115,13,0,0,0,11,0,0,0,80,75,1,2,20,3,20,0,8,0,8,0,0,0,33,0,27,151,114,115,13,0,0,0,11,0,0,0,5,0,0,0,0,0,0,0,0,0,0,0,128,1,0,0,0,0,97,46,116,120,116,80,75,5,6,0,0,0,0,1,0,1,0,51,0,0,0,64,0,0,0,0,0];
+
+    /// Whatever address the phone names (over USB it isn't the one it is
+    /// connected from), only the connected phone's address is used.
+    #[test]
+    fn share_server_is_the_connected_phone() {
+        let peer = "10.161.20.73".parse().unwrap();
+        on_win_message(r#"{"api":"init.connected","result":{"ip":"192.168.1.20","port":1}}"#, peer);
+        assert_eq!(INFO.lock().unwrap().as_ref().unwrap().ip, "10.161.20.73");
+        let (tx, mut rx) = tokio::sync::oneshot::channel();
+        *PULL_WAIT.lock().unwrap() = Some(tx);
+        on_win_message(r#"{"api":"websocket.request","body":{"method":"serverstart","ip":"192.168.1.20","port":4242}}"#, peer);
+        assert_eq!(rx.try_recv().unwrap(), ("10.161.20.73".to_string(), 4242));
+    }
 
     #[test]
     fn extracts_streamed_zip() {

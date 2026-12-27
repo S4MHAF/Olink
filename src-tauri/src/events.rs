@@ -14,7 +14,8 @@ pub enum Event {
     /// Pairing QR is ready (SVG markup) for this address.
     Qr { svg: String, addr: String },
     /// The phone scanned the QR / reconnected and its data channel is up.
-    Connected { peer: String },
+    /// `link`: "usb" (tethering cable) or "wifi".
+    Connected { peer: String, link: &'static str },
     /// The phone's data channel closed.
     Disconnected,
     /// Phone battery (`batteryInfo` on `Oplus_MacConnect`).

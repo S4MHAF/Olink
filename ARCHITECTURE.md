@@ -48,6 +48,10 @@ secure channel), [PROTOCOL.md](PROTOCOL.md) (file transfer) and
    `scp::dbr` carrying publish/subscribe messages (battery, notifications,
    cast requests).
 
+When this PC's address changes (Wi-Fi to USB tethering and back),
+`discovery::lan` closes the connection that ran over the old address, answers
+the phone's LAN queries and announces the new address.
+
 A phone that has paired before skips steps 1–3: it reconnects with its saved
 key.
 
@@ -87,6 +91,7 @@ src/                        the window's page (plain HTML/CSS/JS, no build step;
   index.html  main.js  styles.css  assets/
 src-tauri/src/
   main.rs                   entry point: tray app, --window, --hidden, the CLIs below
+  discovery/lan.rs          tells the phone our address when the network changes
   discovery/qr_probe.rs     the pairing QR and the phone connection (runs everything after it)
   scp/                      OPPO's protocols
     mod.rs  server.rs         SCP framing and server state machine
@@ -110,7 +115,7 @@ Everything is inbound from the phone except the probe to its port 10153.
 
 | Port | Protocol | Use |
 |---|---|---|
-| 10150 | TCP | The phone's discovery probe |
+| 10150 | TCP + UDP | The phone's discovery probe; `discovery::lan` announces our address there (multicast 239.255.255.250) while no phone is connected |
 | 10151 | TCP | Advertised data-service port |
 | 10152 | TCP | SCP: pairing and the secure channel |
 | 46888 | TCP + UDP | The data channel |
