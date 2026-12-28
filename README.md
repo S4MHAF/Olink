@@ -14,9 +14,9 @@
 > contributors. For the original app, its releases and support, go there.
 > This fork is not affiliated with or endorsed by whozdgt or OPPO.
 
-https://github.com/user-attachments/assets/220590b0-7d94-41c4-b29b-0d20a89f1dd6
+https://github.com/user-attachments/assets/59d5810a-d88b-4b9e-a548-f37677c3362c
 
-<p align="center"><sub>Demo, 37 s, with sound (<a href="docs/demo/olink-demo.mp4">video file</a>).</sub></p>
+<p align="center"><sub>What Olink does, in 66 s, with sound (<a href="docs/demo/olink-demo.mp4">video file</a>).<br>The window runs on sample data, the Spotify window is an illustration, and the voice is AI.</sub></p>
 
 ## What this fork changes
 
@@ -36,10 +36,6 @@ Based on Olink 0.1.3.
 - **USB tethering**: connect over the cable, and move between cable and Wi-Fi
   without scanning again.
 - **Quit** button in the window and a new icon.
-
-The top bar in the video, where files are dropped to send them, is a separate
-desktop shell and is **not part of this repository**. Without it, use
-**Send files…** or drop files on the Olink window.
 
 ## About Olink
 
