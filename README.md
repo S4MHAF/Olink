@@ -97,37 +97,50 @@ makepkg -si
 
 Uninstall with `sudo pacman -R olink`.
 
-### AppImage
+### Fedora, Debian, Ubuntu and others
 
-Download the `.AppImage` file from
-[this fork's Releases](https://github.com/S4MHAF/Olink/releases), then make it
-executable and run it:
+This fork has no ready-made downloads: you build it on your own computer.
+First install what it needs.
 
-```bash
-chmod +x Olink-*-x86_64.AppImage
-./Olink-*-x86_64.AppImage
-```
-
-It needs glibc 2.39 or newer: Fedora 40+, Ubuntu 24.04+, Debian 13+, or a
-current Arch-based system. For the original Olink without this fork's changes,
-use [whozdgt's Releases](https://github.com/whozdgt/Olink/releases).
-
-Or build it yourself:
+Fedora:
 
 ```bash
-npm install
-scripts/build-appimage.sh
-# → dist/Olink-<version>-x86_64.AppImage  (needs patchelf)
+sudo dnf install git gcc gcc-c++ cmake rust cargo webkit2gtk4.1-devel gtk3-devel \
+  libsoup3-devel libayatana-appindicator-gtk3-devel dbus-devel \
+  gstreamer1-devel gstreamer1-plugins-base-devel gstreamer1-plugins-bad-free-devel \
+  gstreamer1-plugins-good gstreamer1-plugins-good-gtk gstreamer1-plugin-libav \
+  libnice-gstreamer1 libnotify xdg-desktop-portal fuse3 wl-clipboard xclip
 ```
 
-The script keeps your home path (and so your username) out of the binary.
+Debian 13+ or Ubuntu 24.04+, with a current Rust from [rustup.rs](https://rustup.rs):
+
+```bash
+sudo apt install git build-essential cmake pkg-config libwebkit2gtk-4.1-dev libgtk-3-dev \
+  libsoup-3.0-dev libayatana-appindicator3-dev libdbus-1-dev \
+  libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libgstreamer-plugins-bad1.0-dev \
+  gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-gtk3 gstreamer1.0-libav \
+  gstreamer1.0-nice libnotify-bin xdg-desktop-portal fuse3 wl-clipboard xclip
+```
+
+Then build Olink and install it for your user:
+
+```bash
+git clone https://github.com/S4MHAF/Olink && cd Olink
+cargo build --release --locked --features tauri/custom-protocol --manifest-path src-tauri/Cargo.toml
+install -Dm755 src-tauri/target/release/olink ~/.local/bin/olink
+install -Dm644 packaging/olink.desktop ~/.local/share/applications/olink.desktop
+install -Dm644 src-tauri/icons/128x128.png ~/.local/share/icons/hicolor/128x128/apps/olink.png
+```
+
+`~/.local/bin` has to be on your `PATH`. To update, run `git pull` in the
+folder, then build and install again. To uninstall, quit Olink and delete the
+three installed files.
 
 Runtime needs: WebKitGTK 4.1, GTK 3, libayatana-appindicator, GStreamer with
 the good/bad plugins, libnice and gst-libav (phone screen), wl-clipboard and
 xclip, libnotify, xdg-desktop-portal, fuse3 (`fusermount3`, for `~/Phone`).
 
-An AppImage can't install these for you. Clipboard sharing needs both
-clipboard tools:
+Clipboard sharing needs both clipboard tools:
 
 ```bash
 sudo apt install wl-clipboard xclip      # Debian, Ubuntu, Mint, Pop!_OS
